@@ -88,7 +88,22 @@
                     <button class="btn btn-success btn-sm" onclick="exportReportSalary()"><i class="fas fa-indian-rupee-sign"></i> Salary Register</button>
                     <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/onboarding/export', 'Onboarding_Tracker_' + new Date().toISOString().split('T')[0] + '.xlsx')"><i class="fas fa-user-plus"></i> Onboarding Tracker</button>
                 </div>
-                <p style="font-size:.78rem;color:var(--text-secondary);margin-top:10px;">All reports use the month &amp; year selected in the Attendance Overview card. Every export is logged for compliance.</p>
+                <p style="font-size:.78rem;color:var(--text-secondary);margin-top:10px;">The attendance and salary exports use the month &amp; year picked in the Attendance Overview card; every other report follows the <strong>Reporting range</strong>. Every export is logged for compliance.</p>
+            </div>
+
+            <div class="card mb-3 slide-up stagger-1">
+                <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;">
+                    <div>
+                        <h3 style="font-weight:600;margin:0;"><i class="fas fa-calendar-alt" style="color:var(--primary);margin-right:8px;"></i>Reporting range</h3>
+                        <p style="font-size:.78rem;color:var(--text-secondary);margin:5px 0 0;">How many months the attendance, work-log and assignment reports cover. Every employee row links to their full activity (check-in/check-out details + daily work logs).</p>
+                    </div>
+                    <select id="rangeMonths" class="form-control" style="width:auto;min-width:150px;" onchange="loadEmployeeMonthlyReport(); loadAttendanceReport(); loadWorkAssignmentsReport();">
+                        <option value="1">Last 1 month</option>
+                        <option value="2" selected>Last 2 months</option>
+                        <option value="3">Last 3 months</option>
+                        <option value="6">Last 6 months</option>
+                    </select>
+                </div>
             </div>
 
             <div class="grid grid-2" style="margin-bottom:24px;">
@@ -102,7 +117,7 @@
                 </div>
                 <div class="card">
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
-                        <h3 style="font-weight:600;"><i class="fas fa-chart-bar" style="color:var(--secondary);"></i> Attendance Overview</h3>
+                        <h3 style="font-weight:600;"><i class="fas fa-chart-bar" style="color:var(--secondary);"></i> Attendance Overview <span style="font-size:.78rem;color:var(--text-secondary);font-weight:400;">(last N months — one bar set per month)</span></h3>
                         <div style="display:flex;gap:8px;align-items:center;">
                             <select id="attMonth" class="form-control" style="width:auto;padding:6px 10px;font-size:0.8rem;" onchange="loadAttendanceReport()"></select>
                             <input type="number" id="attYear" class="form-control" style="width:80px;padding:6px 10px;font-size:0.8rem;" onchange="loadAttendanceReport()">
@@ -121,6 +136,21 @@
                         <thead><tr><th>Department</th><th>Count</th><th>Percentage</th></tr></thead>
                         <tbody id="deptTable">
                             <tr><td colspan="3" style="text-align:center;padding:20px;"><div class="spinner" style="margin:0 auto;"></div></td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card mb-3">
+                <div class="card-header">
+                    <h3 style="font-weight:600;"><i class="fas fa-user-clock" style="color:var(--primary);margin-right:8px;"></i> Employee Activity Report <span id="empReportRange" style="font-size:.78rem;color:var(--text-secondary);font-weight:400;"></span></h3>
+                    <span style="font-size:.78rem;color:var(--text-secondary);">click a name for the full activity</span>
+                </div>
+                <div class="table-container">
+                    <table>
+                        <thead id="empReportHead"><tr><th>Employee</th></tr></thead>
+                        <tbody id="empReportBody">
+                            <tr><td colspan="4" style="text-align:center;padding:20px;"><div class="spinner" style="margin:0 auto;"></div></td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -193,9 +223,12 @@
                 attMonth.innerHTML += `<option value="${i+1}"${i+1===new Date().getMonth()+1?' selected':''}>${m}</option>`;
             });
             document.getElementById('attYear').value = currentYear;
-            loadDeptReport();
-            loadAttendanceReport();
-            loadWorkAssignmentsReport();
+            // One loader must never take the others down with it.
+            const safe = (fn) => { try { fn(); } catch (e) { console.warn('[reports] loader failed:', e && e.message); } };
+            safe(loadDeptReport);
+            safe(loadAttendanceReport);
+            safe(loadWorkAssignmentsReport);
+            safe(loadEmployeeMonthlyReport);
         });
 
         // Re-render charts with theme-appropriate colors when dark mode toggles.
@@ -204,7 +237,6 @@
             loadAttendanceReport();
             loadWorkAssignmentsReport();
         });
-
         function getChartColors() {
             const isDark = document.body.classList.contains('dark-mode');
             return {
@@ -214,6 +246,25 @@
         }
 
         const REPORT_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+
+        // Chart.js comes from a CDN. If it is blocked or offline, the charts
+        // must not take the TABLES down with them - a CDN outage used to throw
+        // inside the first loader and abort every loader after it, so the
+        // employee report never rendered at all.
+        function chartAvailable() {
+            return typeof Chart !== 'undefined';
+        }
+        function chartUnavailable(containerId) {
+            const el = document.getElementById(containerId);
+            if (!el) return;
+            // A <canvas> cannot show text - put the note next to it.
+            const note = document.createElement('div');
+            note.className = 'chart-fallback';
+            note.style.cssText = 'padding:24px;text-align:center;color:var(--text-secondary);font-size:0.85rem;';
+            note.innerHTML = '<i class="fas fa-chart-column" style="font-size:1.5rem;display:block;margin-bottom:8px;color:var(--text-tertiary);"></i>'
+                + 'The chart could not be loaded (the charting library is unavailable). The tables below still work.';
+            if (el.parentNode && !el.parentNode.querySelector('.chart-fallback')) el.parentNode.appendChild(note);
+        }
 
         // Branded Excel exports generated server-side (ExcelJS).
         function exportReportAttendance() {
@@ -231,6 +282,7 @@
         }
 
         async function loadDeptReport() {
+            if (!chartAvailable()) { chartUnavailable('deptChart'); }
             const d = await apiCall('/reports/employees');
             const t = document.getElementById('deptTable');
             if (d && d.success && d.report.length > 0) {
@@ -260,6 +312,7 @@
                 }).join('');
 
                 if (deptChartInstance) deptChartInstance.destroy();
+                if (chartAvailable()) {
                 deptChartInstance = new Chart(document.getElementById('deptChart'), {
                     type: 'doughnut',
                     data: {
@@ -280,46 +333,124 @@
                         cutout: '60%'
                     }
                 });
+                }
             } else {
                 t.innerHTML = '<tr><td colspan="3"><div class="empty-state"><i class="fas fa-chart-pie"></i><h3>No Data</h3><p>No department data available.</p></div></td></tr>';
             }
         }
 
-        async function loadAttendanceReport() {
-            const month = document.getElementById('attMonth').value;
-            const year = document.getElementById('attYear').value;
-            const d = await apiCall(`/reports/attendance?month=${month}&year=${year}`);
-            const chartColors = getChartColors();
-            if (d && d.success && d.report.length > 0) {
-                const colors = { present: '#10B981', absent: '#EF4444', late: '#F59E0B', 'half-day': '#8B5CF6' };
-                if (attendanceChartInstance) attendanceChartInstance.destroy();
-                attendanceChartInstance = new Chart(document.getElementById('attendanceChart'), {
-                    type: 'bar',
-                    data: {
-                        labels: d.report.map(r => r.status.charAt(0).toUpperCase() + r.status.slice(1)),
-                        datasets: [{
-                            label: 'Count',
-                            data: d.report.map(r => r.count),
-                            backgroundColor: d.report.map(r => colors[r.status] || '#6B7280'),
-                            borderRadius: 6,
-                            barThickness: 40
-                        }]
-                    },
-                    options: {
-                        responsive: true,
-                        maintainAspectRatio: false,
-                        plugins: { legend: { display: false } },
-                        scales: {
-                            y: { beginAtZero: true, ticks: { stepSize: 1, color: chartColors.text }, grid: { color: chartColors.grid } },
-                            x: { ticks: { color: chartColors.text }, grid: { display: false } }
-                        }
-                    }
-                });
+        async function loadEmployeeMonthlyReport() {
+            const months = document.getElementById('rangeMonths').value || 2;
+            const head = document.getElementById('empReportHead');
+            const body = document.getElementById('empReportBody');
+            const rangeLabel = document.getElementById('empReportRange');
+            const d = await apiCall('/reports/employee-monthly?months=' + months);
+            if (!d || !d.success) {
+                body.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--text-secondary);">Could not load the employee activity report</td></tr>';
+                return;
             }
+            const monthList = d.months || [];
+            const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            rangeLabel.textContent = monthList.map(m => MONTH_NAMES[m.month - 1] + ' ' + m.year).join('  |  ');
+
+            head.innerHTML = '<tr><th>Employee</th>' +
+                monthList.map(m => '<th style="text-align:center;">' + MONTH_NAMES[m.month - 1] + ' ' + m.year + '</th>').join('') +
+                '<th>Recent check-in / check-out</th><th>Latest daily work log</th></tr>';
+
+            const emps = d.employees || [];
+            if (!emps.length) {
+                body.innerHTML = '<tr><td colspan="' + (monthList.length + 3) + '" style="text-align:center;padding:20px;color:var(--text-secondary);">No active employees.</td></tr>';
+                return;
+            }
+            body.innerHTML = emps.map(e => {
+                const cells = monthList.map(m => {
+                    const mm = (e.months || {})[m.key] || {};
+                    const bits = [];
+                    if (mm.present) bits.push('<span class="badge badge-success" title="Present">' + mm.present + ' P</span>');
+                    if (mm.late) bits.push('<span class="badge badge-warning" title="Late">' + mm.late + ' L</span>');
+                    if (mm.half_day) bits.push('<span class="badge badge-warning" title="Half day">' + mm.half_day + ' HD</span>');
+                    if (mm.absent) bits.push('<span class="badge badge-danger" title="Absent">' + mm.absent + ' A</span>');
+                    if (mm.leave) bits.push('<span class="badge badge-primary" title="Approved leave">' + mm.leave + ' Lv</span>');
+                    if (mm.wfh) bits.push('<span class="badge badge-info" title="Work from home">' + mm.wfh + ' WFH</span>');
+                    const work = '<div style="font-size:.72rem;color:var(--text-secondary);margin-top:4px;">'
+                        + '<span title="Daily work logs">' + (mm.work_logs || 0) + ' logs</span> · '
+                        + '<span title="Work assigned in this month">' + (mm.assigned || 0) + ' assigned</span> · '
+                        + '<span title="Work completed in this month">' + (mm.completed || 0) + ' done</span>'
+                        + '</div>';
+                    return '<td style="text-align:center;vertical-align:top;">' + (bits.join(' ') || '<span style="color:var(--text-tertiary);font-size:.75rem;">no records</span>') + work + '</td>';
+                }).join('');
+
+                const la = e.latest_attendance;
+                const attHtml = la
+                    ? '<div style="font-size:.78rem;"><span class="mono">' + escapeHtml(String(la.check_in || '—').slice(0, 5)) + '</span>'
+                      + (la.check_out ? ' <i class="fas fa-arrow-right" style="font-size:.6rem;color:var(--text-tertiary);"></i> <span class="mono">' + escapeHtml(String(la.check_out).slice(0, 5)) + '</span>' : '')
+                      + '</div><div style="font-size:.72rem;color:var(--text-secondary);">' + escapeHtml(la.date || '') + ' · '
+                      + escapeHtml(String(la.status || '').replace('-', ' ')) + '</div>'
+                    : '<span style="color:var(--text-tertiary);font-size:.78rem;">No check-in recorded</span>';
+
+                const lw = e.latest_work_log;
+                const logHtml = lw
+                    ? '<div style="font-size:.78rem;font-weight:500;">' + escapeHtml(lw.title || '') + '</div>'
+                      + '<div style="font-size:.72rem;color:var(--text-secondary);">' + escapeHtml(lw.date || '') + '</div>'
+                    : '<span style="color:var(--text-tertiary);font-size:.78rem;">No daily work log</span>';
+
+                return '<tr>' +
+                    '<td><a href="/admin/employee/' + e.id + '" style="color:var(--primary);text-decoration:none;font-weight:600;" title="Open this employee\'s full activity">' + escapeHtml((e.first_name || '') + ' ' + (e.last_name || '')) + ' <i class="fas fa-chart-line" style="font-size:0.62rem;opacity:0.7;"></i></a>'
+                    + '<br><span style="font-size:.72rem;color:var(--text-secondary);">' + escapeHtml(e.employee_id || '') + ' · ' + escapeHtml(e.designation_name || '-') + '</span></td>'
+                    + cells + '<td>' + attHtml + '</td><td>' + logHtml + '</td></tr>';
+            }).join('');
+        }
+
+        async function loadAttendanceReport() {
+            if (!chartAvailable()) { chartUnavailable('attendanceChart'); }
+            const months = parseInt(document.getElementById('rangeMonths').value || 2, 10);
+            const chartColors = getChartColors();
+            // Month-wise: one dataset per month in the selected range.
+            const now = new Date();
+            const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+            const ranges = [];
+            for (let i = 0; i < months; i++) {
+                const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+                ranges.push({ month: d.getMonth() + 1, year: d.getFullYear(), label: MONTH_SHORT[d.getMonth()] + ' ' + String(d.getFullYear()).slice(2) });
+            }
+            const results = await Promise.all(ranges.map(r => apiCall('/reports/attendance?month=' + r.month + '&year=' + r.year)));
+            const STATUS_ORDER = ['present', 'late', 'half-day', 'absent', 'onleave', 'wfh', 'holiday', 'weekoff'];
+            const colors = { present: '#10B981', absent: '#EF4444', late: '#F59E0B', 'half-day': '#8B5CF6', onleave: '#6D28D9', wfh: '#0EA5E9', holiday: '#A21CAF', weekoff: '#9CA3AF' };
+            const labels = STATUS_ORDER.map(s => s.charAt(0).toUpperCase() + s.slice(1).replace('-', ' '));
+            const datasets = ranges.map((r, i) => {
+                const rows = (results[i] && results[i].report) || [];
+                const map = {};
+                rows.forEach(row => { map[row.status] = parseInt(row.count, 10); });
+                return {
+                    label: r.label,
+                    data: STATUS_ORDER.map(s => map[s] || 0),
+                    backgroundColor: ranges.length > 1
+                        ? ranges.map((_, j) => [ '#10B981','#EF4444','#F59E0B','#8B5CF6','#6D28D9','#0EA5E9','#A21CAF','#9CA3AF' ][j % 8])
+                        : STATUS_ORDER.map(s => colors[s] || '#6B7280'),
+                    borderRadius: 6,
+                    barThickness: 40
+                };
+            });
+            if (attendanceChartInstance) attendanceChartInstance.destroy();
+            if (!chartAvailable()) return;
+            attendanceChartInstance = new Chart(document.getElementById('attendanceChart'), {
+                type: 'bar',
+                data: { labels, datasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: ranges.length > 1 } },
+                    scales: {
+                        y: { beginAtZero: true, ticks: { stepSize: 1, color: chartColors.text }, grid: { color: chartColors.grid } },
+                        x: { ticks: { color: chartColors.text }, grid: { display: false } }
+                    }
+                }
+            });
         }
 
         async function loadWorkAssignmentsReport() {
-            const d = await apiCall('/reports/work-assignments');
+            const months = document.getElementById('rangeMonths').value || 2;
+            const d = await apiCall('/reports/work-assignments?months=' + months);
             const statusMap = {};
             if (d && d.success) {
                 const r = d.report;

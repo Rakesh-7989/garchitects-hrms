@@ -181,6 +181,41 @@ async function main() {
         !!member && Number(member.assignments_total) === 2 && Number(member.assignments_completed) === 1
         && Number(member.assignments_open) === 1, member);
 
+    // ---- 4. the month-wise per-employee report -------------------------------
+    const monthly = await api('GET', '/api/reports/employee-monthly?months=2', adminTok);
+    check('GET /reports/employee-monthly -> 200 for an admin', monthly.status === 200 && monthly.json.success, monthly.json);
+    const mr = monthly.json || {};
+    check('the report covers the last 2 months', (mr.months || []).length === 2, mr.months);
+    const repRow = (mr.employees || []).find(e => e.id === repId);
+    check('the report lists the employee', !!repRow, (mr.employees || []).map(e => e.employee_id));
+    if (repRow) {
+        const now = new Date();
+        const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+        const thisMonth = (repRow.months || {})[key] || {};
+        check('the month cell counts the present day', thisMonth.present >= 1, thisMonth);
+        check('the month cell counts the late day', thisMonth.late >= 1, thisMonth);
+        check('the month cell counts the absent day', thisMonth.absent >= 1, thisMonth);
+        check('the month cell counts the daily work logs', thisMonth.work_logs >= 1, thisMonth);
+        check('the month cell counts the work assigned in the month', thisMonth.assigned >= 1, thisMonth);
+        // The "recent check-in / check-out" + "latest daily work log" columns.
+        const la = repRow.latest_attendance || {};
+        check('the employee row carries the recent check-in / check-out details',
+            !!la.date && !!la.check_in && !!la.check_out && la.status === 'present', la);
+        check('the employee row carries the latest daily work log',
+            !!(repRow.latest_work_log && repRow.latest_work_log.title === 'Drafted the lobby elevation'), repRow.latest_work_log);
+    }
+    // The range is a company-wide surface -> admin/HR only.
+    check('the month-wise report is admin/HR only (manager -> 403)',
+        (await api('GET', '/api/reports/employee-monthly?months=2', mgrTok)).status === 403);
+    check('the month-wise report needs a token (-> 401)',
+        (await api('GET', '/api/reports/employee-monthly?months=2', null)).status === 401);
+    // The work-assignment report follows the same range.
+    const waRep = await api('GET', '/api/reports/work-assignments?months=2', adminTok);
+    check('GET /reports/work-assignments?months=2 -> 200', waRep.status === 200 && waRep.json.success, waRep.json);
+    check('the range-filtered assignment report still counts the assignments',
+        ((waRep.json && waRep.json.report && waRep.json.report.byEmployee) || []).length >= 1,
+        waRep.json && waRep.json.report && waRep.json.report.byEmployee);
+
     // ---- cleanup ------------------------------------------------------------
     for (const id of [adminId, mgrId, repId, otherId]) {
         await pool.query('DELETE FROM attendance WHERE employee_id = $1', [id]);

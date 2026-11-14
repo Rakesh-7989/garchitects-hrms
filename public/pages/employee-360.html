@@ -283,6 +283,43 @@
         });
         html += '</div></div></div>';
 
+        // The two things a manager asks for first, right here: the last
+        // check-in / check-out and the last daily work logs.
+        const la = (data.attendance && data.attendance.records || [])[0];
+        html += '<div class="card" style="margin-top:14px;"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-clock" style="color:var(--primary);margin-right:8px;"></i>Most recent check-in / check-out</h2>' +
+            '<a href="#" id="ovAttLink" style="font-size:0.8rem;color:var(--primary);text-decoration:none;">All records &rarr;</a></div>' +
+            '<div style="padding:12px 16px;">';
+        if (la) {
+            const h = hours(la.check_in, la.check_out);
+            html += '<div class="list-row" style="border-bottom:none;"><div style="width:100px;flex-shrink:0;" class="mono">' + esc(la.date || '') + '</div>' +
+                '<div class="grow"><div class="list-title"><span class="mono">' + (fmtTime(la.check_in) ? esc(fmtTime(la.check_in)) : '-') + '</span>' +
+                (la.check_out ? ' <i class="fas fa-arrow-right" style="font-size:0.65rem;color:var(--text-tertiary);"></i> <span class="mono">' + esc(fmtTime(la.check_out)) + '</span>' : '') +
+                (h ? ' <span style="color:var(--text-secondary);font-size:0.78rem;">(' + esc(h) + ')</span>' : '') +
+                '</div><div class="list-sub"><span class="badge badge-' + (la.status === 'present' ? 'success' : la.status === 'absent' ? 'danger' : la.status === 'wfh' ? 'info' : 'warning') + '">' + esc(STATUS_TEXT[la.status] || la.status || '-') + '</span>' +
+                (la.auto_checkout ? ' <span class="badge badge-warning">Auto check-out</span>' : '') +
+                (la.remarks ? ' ' + esc(la.remarks) : '') + '</div></div></div>';
+        } else {
+            html += emptyBox('No check-in recorded yet.');
+        }
+        html += '</div></div>';
+
+        const logs = (data.work_logs || []).slice(0, 3);
+        html += '<div class="card" style="margin-top:14px;"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-pen-to-square" style="color:var(--primary);margin-right:8px;"></i>Latest daily work logs</h2>' +
+            '<a href="#" id="ovLogsLink" style="font-size:0.8rem;color:var(--primary);text-decoration:none;">All logs &rarr;</a></div>' +
+            '<div style="padding:12px 16px;">';
+        if (logs.length) {
+            logs.forEach(l => {
+                html += '<div class="list-row"><div style="width:100px;flex-shrink:0;" class="mono">' + esc(l.work_date || '') + '</div>' +
+                    '<div class="grow"><div class="list-title">' + esc(l.title || '') + '</div>' +
+                    (l.description ? '<div class="list-sub">' + esc(l.description) + '</div>' : '') +
+                    (l.project_name ? '<div class="list-sub"><i class="fas fa-project-diagram"></i> ' + esc(l.project_name) + '</div>' : '') +
+                    '</div></div>';
+            });
+        } else {
+            html += emptyBox('No daily work logged yet.');
+        }
+        html += '</div></div>';
+
         html += '<div class="card" style="margin-top:14px;"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-briefcase" style="color:var(--primary);margin-right:8px;"></i>Work</h2></div>' +
             '<div style="padding:14px 16px;"><div class="detail-grid">' +
             '<div class="detail-row"><span class="detail-label">Open assignments</span><span class="detail-value">' + (c.open || 0) + '</span></div>' +
@@ -294,6 +331,10 @@
             '</div></div></div>';
 
         document.getElementById('panel-overview').innerHTML = html;
+        const ovAtt = document.getElementById('ovAttLink');
+        if (ovAtt) ovAtt.onclick = (ev) => { ev.preventDefault(); document.querySelector('.e360-tab[data-tab="attendance"]').click(); };
+        const ovLogs = document.getElementById('ovLogsLink');
+        if (ovLogs) ovLogs.onclick = (ev) => { ev.preventDefault(); document.querySelector('.e360-tab[data-tab="logs"]').click(); };
     }
 
     function renderAttendance() {

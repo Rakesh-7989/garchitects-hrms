@@ -160,6 +160,25 @@ themself; do not expand the guard to them without an owner decision.
 
 ## 11. Current state (update this as work ships)
 
+- **Month-wise employee report (2026-11-14):** the Reports screen had **no per-employee
+  activity at all** (a department pie + an all-time assignment table) and the attendance
+  chart was locked to a single month. Now: a **Reporting range** control (Last 1/2/3/6
+  months, default **Last 2**) drives every report on the page; the new **Employee Activity
+  Report** card shows, per employee and **per month**, the attendance split (P/L/HD/A/Lv/WFH),
+  the daily work-log count and the work assigned/completed — with their **most recent
+  check-in/check-out** (times, hours, status, auto-check-out marker) and **latest daily work
+  log** right in the row, linking to the Employee 360; the attendance chart is one bar set per
+  month; the work-assignment report follows the same range. New endpoint
+  `GET /api/reports/employee-monthly?months=N` (admin/HR only — it exposes the whole
+  company; managers keep the tree-scoped `GET /api/employees/:id/activity`). The Employee 360
+  **Overview** tab now leads with the recent check-in/check-out and the latest work logs.
+  **Also fixed:** a blocked/unavailable Chart.js CDN used to throw inside the first chart
+  loader and abort **every loader after it** (the whole report page blanked) — the loaders
+  are now guarded and individually safe. **QA:** `scripts/qa-employee-360.cjs` 26 → **40/40**;
+  new RBAC row `reports-employee-monthly`; full hermetic `npm run qa` **95/95** (285 cell
+  probes, zero leftovers); `qa:inline` 40/40; verified in Chromium (0 console errors).
+  See `docs/FEATURE_REPORTS_MONTHLY.md`.
+
 - **Employee 360 drill-down + project team progress (2026-11-10):** the founder asked where
   one employee's **attendance, daily reports, work logs and check-in/check-out details** live,
   and who was assigned the project work and whether it is done. Before this release the
