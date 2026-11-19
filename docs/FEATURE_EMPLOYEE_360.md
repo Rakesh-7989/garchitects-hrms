@@ -88,7 +88,31 @@ what the viewer may see):
   check-in photo) · Work Logs · Assignments (open vs completed, with the
   project, due date and blocked reason) · Leave & WFH · Projects.
 
-### 2.4 Entry points — where to click
+### 2.4 The lists cover a MONTH WINDOW, not a record count (2026-11-19)
+
+The founder asked for **"the last 2 months"** in the employee's check-in/check-out
+records and daily work logs, not "the last 30 records / 20 logs" — a record count
+is arbitrary, a month range is what a manager actually means.
+
+* `GET /api/employees/:id/activity` gained `?months=N` (**default 2**). The
+  window **ends at the last day of the selected month** and goes back
+  `N - 1` months, so "last 2 months" on a November selection is
+  **1 Oct → 30 Nov**. Both the attendance records and the work logs follow it
+  (200-row safety caps; the attendance grid above still shows the single
+  selected month).
+* The page has a **"Records: last N months"** selector next to the month/year
+  pickers (1 / 2 / 3 / 6 months, default **2**).
+* The labels are honest about the window —
+  `last 2 months (2026-10-01 → 2026-11-30) · 2 record(s)` — instead of a bare
+  count.
+* The response now carries `period.range_start` / `range_end` / `months` so a
+  client never has to re-derive the window.
+
+**Verified:** a record 35 days ago is inside the 2-month window, a record 70 days
+ago is outside it; widening to 3 months pulls the older row back in. (asserted in
+`scripts/qa-employee-360.cjs`, 40 → 49 checks)
+
+### 2.5 Entry points — where to click
 
 | From | Where |
 |---|---|
@@ -133,8 +157,8 @@ invalid id 400, unknown 404) and the project team progress counters.
 New RBAC matrix row `emp-activity` (admin/hr → 200, manager/team_lead/employee
 → 403 for a target outside their scope).
 
-Full hermetic `npm run qa`: **94/94 green** (13 harnesses, 284 RBAC cell
-probes, 43 DB invariants, zero leftovers). `npm run qa:inline`: 39/39.
+Full hermetic `npm run qa`: **95/95 green** (13 harnesses, 289 RBAC cell
+probes, 43 DB invariants, zero leftovers). `npm run qa:inline`: 40/40.
 
 ## 4. Files touched
 
@@ -153,6 +177,6 @@ probes, 43 DB invariants, zero leftovers). `npm run qa:inline`: 39/39.
 | `public/pages/admin/project-management.html` | the member name links + the progress chips |
 | `public/pages/manager/my-team.html` | the member name links to the drill-down |
 | `public/pages/manager/team-work.html` | the assignee name links to the drill-down |
-| `scripts/qa-employee-360.cjs` | **new** — the drill-down harness (26 checks) |
+| `scripts/qa-employee-360.cjs` | **new** — the drill-down harness (49 checks) |
 | `scripts/qa-commander.cjs` | the harness wired into the regression stage |
 | `qa/rbac-matrix.json` | the `emp-activity` row |

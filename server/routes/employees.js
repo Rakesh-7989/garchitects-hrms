@@ -469,9 +469,19 @@ router.get('/:id/activity', verifyToken, async (req, res) => {
 
         const month = parseInt(req.query.month, 10) || istMonth();
         const year = parseInt(req.query.year, 10) || istYear();
+        // How many months the LISTS cover (the grid above always shows the
+        // single selected month). The founder asked for "the last 2 months"
+        // rather than "the last 30 records / 20 logs" - a record count is
+        // arbitrary, a month range is what a manager actually means.
+        const months = Math.min(Math.max(parseInt(req.query.months, 10) || 2, 1), 12);
         const lastDay = new Date(year, month, 0).getDate();
         const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
         const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+        // The window ends at the end of the selected month and goes back
+        // (months - 1) months - so "last 2 months" on a November selection is
+        // 1 Oct .. 30 Nov.
+        const rangeStart = new Date(year, month - months, 1);
+        const rangeStartStr = `${rangeStart.getFullYear()}-${String(rangeStart.getMonth() + 1).padStart(2, '0')}-01`;
 
         const q = (sql, params) => runWithSchemaRepair(() => query(sql, params));
 
@@ -558,14 +568,14 @@ router.get('/:id/activity', verifyToken, async (req, res) => {
         });
         const summary = summariseMonthCells(cells);
 
-        // The recent records (the last 30 days that have a row) carry the
-        // check-in / check-out details an admin actually asks for.
+        // The attendance records for the whole WINDOW (not a fixed count) -
+        // they carry the check-in / check-out details an admin asks for.
         const recent = await q(
             `SELECT id, date, check_in, check_out, status, remarks, check_in_location, check_out_location,
                     auto_checkout, checkout_miss_reason, photo_token, photo_token_checkout, break_start, break_end
-               FROM attendance WHERE employee_id = $1
-              ORDER BY date DESC, check_in DESC NULLS LAST LIMIT 30`,
-            [targetId]
+               FROM attendance WHERE employee_id = $1 AND date >= $2::date AND date <= $3::date
+              ORDER BY date DESC, check_in DESC NULLS LAST LIMIT 200`,
+            [targetId, rangeStartStr, monthEnd]
         );
         const records = recent.rows.map(r => {
             const rec = Object.assign({}, r);
@@ -582,9 +592,9 @@ router.get('/:id/activity', verifyToken, async (req, res) => {
                LEFT JOIN projects p ON p.id = dw.project_id
                LEFT JOIN project_units u ON u.id = dw.unit_id
                LEFT JOIN work_assignments wa ON wa.id = dw.assignment_id
-              WHERE dw.employee_id = $1
-              ORDER BY dw.work_date DESC, dw.id DESC LIMIT 20`,
-            [targetId]
+              WHERE dw.employee_id = $1 AND dw.work_date >= $2::date AND dw.work_date <= $3::date
+              ORDER BY dw.work_date DESC, dw.id DESC LIMIT 200`,
+            [targetId, rangeStartStr, monthEnd]
         );
         const workLogs = logs.rows.map(l => {
             const rec = Object.assign({}, l);
@@ -653,7 +663,7 @@ router.get('/:id/activity', verifyToken, async (req, res) => {
         res.json({
             success: true,
             employee,
-            period: { year, month, days: lastDay },
+            period: { year, month, days: lastDay, months, range_start: rangeStartStr, range_end: monthEnd },
             attendance: { cells, summary, records },
             work_logs: workLogs,
             assignments: {

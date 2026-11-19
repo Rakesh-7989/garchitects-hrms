@@ -160,6 +160,23 @@ themself; do not expand the guard to them without an owner decision.
 
 ## 11. Current state (update this as work ships)
 
+- **Employee 360 lists now cover a month window (2026-11-19):** the founder asked
+  for "the **last 2 months**" in the employee's check-in/check-out records and daily
+  work logs, not "the last 30 records / 20 logs". `GET /api/employees/:id/activity`
+  gained `?months=N` (**default 2**); the window ends on the last day of the selected
+  month and goes back N-1 months (Nov → **1 Oct … 30 Nov**), and BOTH lists follow it
+  (200-row caps; the grid above still shows the single month). The page has a
+  **"Records: last N months"** selector (1/2/3/6, default 2) and the labels read
+  `last 2 months (2026-10-01 → 2026-11-30) · 2 record(s)`. The response now carries
+  `period.range_start` / `range_end` / `months`. **QA:** harness 40 → **49/49** — a
+  record 35 days ago is inside the 2-month window and one 70 days ago is outside it;
+  widening to 3 months pulls the older row back. Verified in Chromium (0 console
+  errors). **Related surfaces audited:** the Reports page is month-wise (its own range
+  control), the manager's Team Work daily-log feed is a deliberately team-wide feed
+  (`?limit=100`, not a per-employee report) and the admin attendance "Recent Logs"
+  table is company-wide — none of them are per-employee reports, so none were changed.
+  See `docs/FEATURE_EMPLOYEE_360.md` §2.4.
+
 - **Month-wise employee report (2026-11-14):** the Reports screen had **no per-employee
   activity at all** (a department pie + an all-time assignment table) and the attendance
   chart was locked to a single month. Now: a **Reporting range** control (Last 1/2/3/6

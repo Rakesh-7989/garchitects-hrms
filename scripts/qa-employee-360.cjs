@@ -108,6 +108,21 @@ async function main() {
         `INSERT INTO wfh_requests (employee_id, start_date, end_date, total_days, reason, status)
          VALUES ($1,$2,$2,1,'Work from home','approved')`, [repId, dayOffset(-5)]);
 
+    // Two boundary rows for the "last 2 months" window: 35 days ago (inside a
+    // 2-month window that ends this month) and 70 days ago (outside it).
+    await pool.query(
+        `INSERT INTO attendance (employee_id, date, check_in, check_out, status)
+         VALUES ($1,$2,'09:30','18:30','present')`, [repId, dayOffset(-35)]);
+    await pool.query(
+        `INSERT INTO attendance (employee_id, date, check_in, check_out, status)
+         VALUES ($1,$2,'09:30','18:30','present')`, [repId, dayOffset(-70)]);
+    await pool.query(
+        `INSERT INTO daily_work_logs (employee_id, work_date, title, description)
+         VALUES ($1,$2,'Older month log','Two months ago.')`, [repId, dayOffset(-35)]);
+    await pool.query(
+        `INSERT INTO daily_work_logs (employee_id, work_date, title, description)
+         VALUES ($1,$2,'Ancient log','Three months ago.')`, [repId, dayOffset(-70)]);
+
     const login = async (code, portal) => {
         const r = await api('POST', '/api/auth/login', null, { employee_id: code, password: 'Qa!' + ts + 'x', portal });
         return r.json && r.json.token;
@@ -204,6 +219,27 @@ async function main() {
         check('the employee row carries the latest daily work log',
             !!(repRow.latest_work_log && repRow.latest_work_log.title === 'Drafted the lobby elevation'), repRow.latest_work_log);
     }
+    // ---- 5. the list WINDOW (the founder asked for "the last 2 months",
+    //        not "the last 30 records / 20 logs") -----------------------------
+    const p = body.period || {};
+    check('the response reports the list window', p.months === 2 && !!p.range_start && !!p.range_end, p);
+    const daysInWindow = (new Date(p.range_end) - new Date(p.range_start)) / 86400000 + 1;
+    check('the default window is the last 2 months (~60 days)', daysInWindow >= 58 && daysInWindow <= 62, daysInWindow);
+    const recDates = (body.attendance && body.attendance.records || []).map(r => String(r.date));
+    check('a record 35 days ago is inside the 2-month window', recDates.includes(dayOffset(-35)), recDates.slice(0, 6));
+    check('a record 70 days ago is OUTSIDE the 2-month window', !recDates.includes(dayOffset(-70)), recDates.slice(0, 6));
+    const logDates = (body.work_logs || []).map(l => String(l.work_date));
+    check('a work log 35 days ago is inside the 2-month window', logDates.includes(dayOffset(-35)), logDates);
+    check('a work log 70 days ago is OUTSIDE the 2-month window', !logDates.includes(dayOffset(-70)), logDates);
+
+    // Widening the window to 3 months must pull the older rows back in.
+    const wide = await api('GET', `/api/employees/${repId}/activity?months=3`, adminTok);
+    const wideRec = (wide.json && wide.json.attendance && wide.json.attendance.records || []).map(r => String(r.date));
+    const wideLogs = (wide.json && wide.json.work_logs || []).map(l => String(l.work_date));
+    check('with months=3 the 70-day-old record is included', wideRec.includes(dayOffset(-70)), wideRec.slice(0, 6));
+    check('with months=3 the 70-day-old work log is included', wideLogs.includes(dayOffset(-70)), wideLogs);
+    check('months=3 reports the wider window', (wide.json && wide.json.period && wide.json.period.months) === 3, wide.json && wide.json.period);
+
     // The range is a company-wide surface -> admin/HR only.
     check('the month-wise report is admin/HR only (manager -> 403)',
         (await api('GET', '/api/reports/employee-monthly?months=2', mgrTok)).status === 403);

@@ -83,9 +83,15 @@
     <div class="card" style="margin-bottom:14px;">
         <div class="card-header">
             <h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-chart-simple" style="color:var(--primary);margin-right:8px;"></i>Month</h2>
-            <div style="display:flex;gap:8px;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <select id="monthSel" class="form-control" style="width:110px;"></select>
                 <select id="yearSel" class="form-control" style="width:100px;"></select>
+                <select id="rangeMonths" class="form-control" style="width:150px;" title="How many months the record lists cover">
+                    <option value="1">Records: last 1 month</option>
+                    <option value="2" selected>Records: last 2 months</option>
+                    <option value="3">Records: last 3 months</option>
+                    <option value="6">Records: last 6 months</option>
+                </select>
             </div>
         </div>
         <div style="padding:0 16px 16px;">
@@ -138,6 +144,7 @@
     let data = null;
     let month = new Date().getMonth() + 1;
     let year = new Date().getFullYear();
+    let months = 2;
 
     function esc(v) { return escapeHtml(v); }
     function cellClass(status, leave) {
@@ -159,6 +166,15 @@
 
     function emptyBox(msg) {
         return '<div class="empty"><i class="fas fa-inbox" style="font-size:1.4rem;margin-bottom:8px;display:block;color:var(--text-tertiary);"></i>' + esc(msg) + '</div>';
+    }
+
+    // "last 2 months (2026-10-01 → 2026-11-30)" - the list is a month window,
+    // never an arbitrary record count.
+    function rangeLabel() {
+        const p = (data && data.period) || {};
+        const n = p.months || months;
+        return 'last ' + n + ' month' + (n > 1 ? 's' : '')
+            + (p.range_start && p.range_end ? ' (' + p.range_start + ' → ' + p.range_end + ')' : '');
     }
 
     // ---------- tabs ----------
@@ -187,10 +203,14 @@
     }
     monthSel.addEventListener('change', () => { month = parseInt(monthSel.value, 10); load(); });
     yearSel.addEventListener('change', () => { year = parseInt(yearSel.value, 10); load(); });
+    document.getElementById('rangeMonths').addEventListener('change', (e) => {
+        months = parseInt(e.target.value, 10);
+        load();
+    });
 
     // ---------- load ----------
     async function load() {
-        const res = await apiCall('/employees/' + encodeURIComponent(empId) + '/activity?month=' + month + '&year=' + year);
+        const res = await apiCall('/employees/' + encodeURIComponent(empId) + '/activity?month=' + month + '&year=' + year + '&months=' + months);
         if (!res || !res.success) {
             document.getElementById('empName').textContent = (res && res.message) || 'Could not load this employee';
             return;
@@ -343,8 +363,8 @@
             document.getElementById('panel-attendance').innerHTML = '<div class="card">' + emptyBox('No attendance recorded yet.') + '</div>';
             return;
         }
-        let html = '<div class="card"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-clock" style="color:var(--primary);margin-right:8px;"></i>Recent check-in / check-out details</h2>' +
-            '<span style="font-size:0.78rem;color:var(--text-secondary);">last ' + recs.length + ' record(s)</span></div><div style="padding:6px 16px 14px;">';
+        let html = '<div class="card"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-clock" style="color:var(--primary);margin-right:8px;"></i>Check-in / check-out records</h2>' +
+            '<span style="font-size:0.78rem;color:var(--text-secondary);">' + esc(rangeLabel()) + ' · ' + recs.length + ' record(s)</span></div><div style="padding:6px 16px 14px;">';
         recs.forEach(r => {
             const h = hours(r.check_in, r.check_out);
             const loc = r.check_in_location && r.check_in_location.includes(',')
@@ -380,7 +400,7 @@
             return;
         }
         let html = '<div class="card"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-pen-to-square" style="color:var(--primary);margin-right:8px;"></i>Daily work logs</h2>' +
-            '<span style="font-size:0.78rem;color:var(--text-secondary);">last ' + logs.length + '</span></div><div style="padding:6px 16px 14px;">';
+            '<span style="font-size:0.78rem;color:var(--text-secondary);">' + esc(rangeLabel()) + ' · ' + logs.length + '</span></div><div style="padding:6px 16px 14px;">';
         logs.forEach(l => {
             html += '<div class="list-row">' +
                 '<div style="width:86px;flex-shrink:0;" class="mono">' + esc(l.work_date || '') + '</div>' +
