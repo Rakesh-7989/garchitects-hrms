@@ -240,6 +240,21 @@ async function main() {
     check('with months=3 the 70-day-old work log is included', wideLogs.includes(dayOffset(-70)), wideLogs);
     check('months=3 reports the wider window', (wide.json && wide.json.period && wide.json.period.months) === 3, wide.json && wide.json.period);
 
+    // "All records" (months=0) must reach the OLD history too - the founder
+    // asked for the older records to be visible as well.
+    const all = await api('GET', `/api/employees/${repId}/activity?months=0`, adminTok);
+    const ap = (all.json && all.json.period) || {};
+    const allRec = (all.json && all.json.attendance && all.json.attendance.records || []).map(r => String(r.date));
+    const allLogs = (all.json && all.json.work_logs || []).map(l => String(l.work_date));
+    check('months=0 is reported as "all records"', ap.months === 0, ap);
+    check('months=0 leaves the window unbounded', ap.range_start === '1900-01-01', ap.range_start);
+    check('months=0 includes the 70-day-old record', allRec.includes(dayOffset(-70)), allRec.slice(0, 4));
+    check('months=0 includes the 70-day-old work log', allLogs.includes(dayOffset(-70)), allLogs);
+    check('the response reports the totals so the UI can say "of N"',
+        typeof ap.records_total === 'number' && typeof ap.work_logs_total === 'number', ap);
+    check('the totals are not capped by the list limit',
+        ap.records_total >= (allRec.length) && ap.records_total >= 5, ap);
+
     // The range is a company-wide surface -> admin/HR only.
     check('the month-wise report is admin/HR only (manager -> 403)',
         (await api('GET', '/api/reports/employee-monthly?months=2', mgrTok)).status === 403);

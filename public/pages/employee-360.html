@@ -86,11 +86,12 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <select id="monthSel" class="form-control" style="width:110px;"></select>
                 <select id="yearSel" class="form-control" style="width:100px;"></select>
-                <select id="rangeMonths" class="form-control" style="width:150px;" title="How many months the record lists cover">
+                <select id="rangeMonths" class="form-control" style="width:150px;" title="How many months the record lists cover (All = the whole history)">
                     <option value="1">Records: last 1 month</option>
                     <option value="2" selected>Records: last 2 months</option>
                     <option value="3">Records: last 3 months</option>
                     <option value="6">Records: last 6 months</option>
+                    <option value="0">Records: all (whole history)</option>
                 </select>
             </div>
         </div>
@@ -168,13 +169,22 @@
         return '<div class="empty"><i class="fas fa-inbox" style="font-size:1.4rem;margin-bottom:8px;display:block;color:var(--text-tertiary);"></i>' + esc(msg) + '</div>';
     }
 
-    // "last 2 months (2026-10-01 → 2026-11-30)" - the list is a month window,
-    // never an arbitrary record count.
+    // "last 2 months (2026-10-01 → 2026-11-30) · showing the most recent 500 of 812"
+    // or "all records · showing the most recent 500 of 812" - the list is a
+    // month window (or the whole history), never an arbitrary record count.
     function rangeLabel() {
         const p = (data && data.period) || {};
-        const n = p.months || months;
-        return 'last ' + n + ' month' + (n > 1 ? 's' : '')
-            + (p.range_start && p.range_end ? ' (' + p.range_start + ' → ' + p.range_end + ')' : '');
+        const n = (p.months === 0) ? 0 : (p.months || months);
+        const head = n > 0 ? ('last ' + n + ' month' + (n > 1 ? 's' : '')) : 'all records';
+        const span = (n > 0 && p.range_start && p.range_end) ? ' (' + p.range_start + ' → ' + p.range_end + ')' : '';
+        return head + span;
+    }
+    function shownNote(kind, listLen) {
+        const p = (data && data.period) || {};
+        const total = (kind === 'attendance') ? p.records_total : p.work_logs_total;
+        if (total == null) return ' · ' + listLen + ' record(s)';
+        if (total > listLen) return ' · showing the most recent ' + listLen + ' of ' + total;
+        return ' · ' + listLen + ' record(s)';
     }
 
     // ---------- tabs ----------
@@ -364,7 +374,7 @@
             return;
         }
         let html = '<div class="card"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-clock" style="color:var(--primary);margin-right:8px;"></i>Check-in / check-out records</h2>' +
-            '<span style="font-size:0.78rem;color:var(--text-secondary);">' + esc(rangeLabel()) + ' · ' + recs.length + ' record(s)</span></div><div style="padding:6px 16px 14px;">';
+            '<span style="font-size:0.78rem;color:var(--text-secondary);">' + esc(rangeLabel()) + esc(shownNote('attendance', recs.length)) + '</span></div><div style="padding:6px 16px 14px;">';
         recs.forEach(r => {
             const h = hours(r.check_in, r.check_out);
             const loc = r.check_in_location && r.check_in_location.includes(',')
@@ -400,7 +410,7 @@
             return;
         }
         let html = '<div class="card"><div class="card-header"><h2 style="font-size:1.05rem;font-weight:600;"><i class="fas fa-pen-to-square" style="color:var(--primary);margin-right:8px;"></i>Daily work logs</h2>' +
-            '<span style="font-size:0.78rem;color:var(--text-secondary);">' + esc(rangeLabel()) + ' · ' + logs.length + '</span></div><div style="padding:6px 16px 14px;">';
+            '<span style="font-size:0.78rem;color:var(--text-secondary);">' + esc(rangeLabel()) + esc(shownNote('work_logs', logs.length)) + '</span></div><div style="padding:6px 16px 14px;">';
         logs.forEach(l => {
             html += '<div class="list-row">' +
                 '<div style="width:86px;flex-shrink:0;" class="mono">' + esc(l.work_date || '') + '</div>' +
