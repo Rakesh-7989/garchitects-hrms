@@ -80,3 +80,11 @@ Replaced inline tally with **`buildEmployeeMonthCells` + `summariseMonthCells`**
 
 ## 4. Recommended next (not done)
 - Consider `isAdmin` for Employee Master sensitive columns. `approved_at` on leave. leave-spanning `total_days` split. Clamp leave `year`. `key`... `org` `company_id`. Full `summariseMonthCells` for paid-LOP parity already used. 
+
+## 5. Follow-ups shipped (this pass)
+- **Employee Master tightened to isAdmin.** GET /api/employees/export now erifyToken, isAdmin (was isAdminOrHr); @access/subtitle restored admin-only; sensitive PAN/Aadhaar/bank+salary admin-only.
+- **leave_applications.approved_at (TIMESTAMP) added** — additive, non-destructive migration on ALL THREE layers (server/schema.sql, server/index.js startup ALTER TABLE … ADD COLUMN IF NOT EXISTS, schemaRepair/unWithSchemaRepair). **Not applied to production.** Set in PUT /api/leave/approve/:id (pproved_at=NOW() on approve / NULL on reject; pproved_at = \NOW()\/\NULL\` JS literal — no \ reuse ? no Postgres \ type inference conflict). Leave Register gains Approved On (pproved_on); pplied_on=created_at.
+- **Leave-spanning 	otal_days.** 	otal_days is full application (business days); added days_in_year (calendar-day overlap of start_date..end_date in year) + pplied_on. year filter 	o_char(start_date,'YYYY')=\ OR to_char(end_date,'YYYY')=\.
+- **Fixed two pre-existing qa-* harness date flakes** (not app bugs): qa-wfh-tickets 	oday=new Date().toISOString().slice(0,10)?next non-weekoff working day (was UTC-Sunday rejected by POST /api/wfh/apply); qa-db-invariants 
+ovYm=curYear-11?next month (POST /api/leave/apply rejects start_date<today). **
+pm run qa hermetic 96/96.**
