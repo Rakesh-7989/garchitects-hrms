@@ -82,13 +82,14 @@
             <div class="card mb-3 slide-up stagger-1">
                 <h3 style="font-weight:600;margin-bottom:14px;"><i class="fas fa-file-excel" style="color:#059669;margin-right:8px;"></i>Excel Downloads</h3>
                 <div style="display:flex;gap:10px;flex-wrap:wrap;">
-                    <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/employees/export', 'Employees_' + new Date().toISOString().split('T')[0] + '.xlsx')"><i class="fas fa-users"></i> Employee Master</button>
+                    <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/employees/export', 'Employees_' + getTodayIST() + '.xlsx')"><i class="fas fa-users"></i> Employee Master</button>
                     <button class="btn btn-success btn-sm" onclick="exportReportAttendance()"><i class="fas fa-clock"></i> Attendance Report</button>
-                    <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/leave/export?year=' + new Date().getFullYear() + '&status=all', 'Leave_Register_' + new Date().getFullYear() + '.xlsx')"><i class="fas fa-calendar-times"></i> Leave Register</button>
+                    <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/leave/export?year=' + (document.getElementById('attYear').value || getTodayIST().slice(0,4)) + '&status=all', 'Leave_Register_' + (document.getElementById('attYear').value || getTodayIST().slice(0,4)) + '.xlsx')"><i class="fas fa-calendar-times"></i> Leave Register</button>
                     <button class="btn btn-success btn-sm" onclick="exportReportSalary()"><i class="fas fa-indian-rupee-sign"></i> Salary Register</button>
-                    <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/onboarding/export', 'Onboarding_Tracker_' + new Date().toISOString().split('T')[0] + '.xlsx')"><i class="fas fa-user-plus"></i> Onboarding Tracker</button>
+                    <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/onboarding/export', 'Onboarding_Tracker_' + getTodayIST() + '.xlsx')"><i class="fas fa-user-plus"></i> Onboarding Tracker</button>
+                    <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/daily-work-logs/export', 'Daily_Work_Logs_' + getTodayIST() + '.xlsx')"><i class="fas fa-clipboard-list"></i> Daily Work Logs</button>
                 </div>
-                <p style="font-size:.78rem;color:var(--text-secondary);margin-top:10px;">The attendance and salary exports use the month &amp; year picked in the Attendance Overview card; every other report follows the <strong>Reporting range</strong>. Every export is logged for compliance.</p>
+                <p style="font-size:.78rem;color:var(--text-secondary);margin-top:10px;">The attendance and salary exports use the month &amp; year picked in the Attendance Overview card; Leave Register uses the picked year; Employee Master, Onboarding Tracker and Daily Work Logs export every record. Every export is logged for compliance.</p>
             </div>
 
             <div class="card mb-3 slide-up stagger-1">
@@ -275,7 +276,8 @@
         }
 
         function exportReportSalary() {
-            const month = new Date().getMonth() + 1;
+            // Honor the month & year picked in the Attendance Overview card.
+            const month = document.getElementById('attMonth').value || (new Date().getMonth() + 1);
             const year = document.getElementById('attYear').value || new Date().getFullYear();
             showToast('Generating Excel...', 'info');
             downloadWithAuth('/payroll/export?month=' + month + '&year=' + year, 'Salary_Register_' + REPORT_MONTHS[month - 1] + '_' + year + '.xlsx');

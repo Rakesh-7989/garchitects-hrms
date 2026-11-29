@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'garchitects-hrms-v20';
+﻿const CACHE_NAME = 'garchitects-hrms-v21';
 const SHELL_URLS = [
   '/',
   '/login',

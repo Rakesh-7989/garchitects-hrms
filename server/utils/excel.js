@@ -1,4 +1,5 @@
 const ExcelJS = require('exceljs');
+const { dateOnly, TIMEZONE } = require('./date');
 
 // Shared branded report builder used by every /export endpoint so all
 // downloads look like one consistent professional product.
@@ -34,8 +35,12 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'];
 
 function fmtTimestamp(d) {
-    const pad = (n) => String(n).padStart(2, '0');
-    return `${pad(d.getDate())}-${MONTH_NAMES[d.getMonth()].substring(0, 3)}-${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    // "Generated" timestamp in the OFFICE timezone (not server-local; Vercel = UTC).
+    const date = d instanceof Date ? d : new Date(d);
+    const opt = { timeZone: TIMEZONE };
+    const dp = date.toLocaleDateString('en-GB', { ...opt, day: '2-digit', month: 'short', year: 'numeric' });
+    const tp = date.toLocaleTimeString('en-GB', { ...opt, hour: '2-digit', minute: '2-digit', hour12: false });
+    return `${dp} ${tp}`;
 }
 
 function toDisplayText(v) {
@@ -101,10 +106,25 @@ async function buildReportWorkbook({ company = 'G Architects', reportName, subti
                         cell.numFmt = '"₹"#,##0.00';
                     }
                     break;
+                case 'number':
+                    // Numeric cell (not text). pg returns numeric as string; coerce.
+                    // Lets Excel sort/filter/sum + makes the TOTAL `SUM(...)` row work.
+                    if (raw !== null && raw !== undefined && raw !== '') {
+                        const n = Number(raw);
+                        if (isFinite(n)) { cell.value = n; cell.numFmt = '#,##0.##'; }
+                    }
+                    break;
                 case 'date': {
                     if (raw) {
-                        const d = raw instanceof Date ? raw : new Date(raw);
-                        if (!isNaN(d.getTime())) { cell.value = d; cell.numFmt = 'dd-mm-yyyy'; }
+                        // pg DATE -> local-midnight Date; 'YYYY-MM-DD' -> UTC midnight.
+                        // Use repo dateOnly() then construct a CLEAN UTC date cell so
+                        // the stored serial is midnight of the CORRECT day on any host.
+                        const ds = dateOnly(raw);
+                        if (ds) {
+                            const [y, m, d] = ds.split('-').map(Number);
+                            cell.value = new Date(Date.UTC(y, m - 1, d));
+                            cell.numFmt = 'dd-mm-yyyy';
+                        }
                     }
                     break;
                 }
@@ -206,8 +226,12 @@ function columnLetter(n) {
 // Stream the workbook as a downloadable .xlsx response.
 async function sendWorkbook(res, workbook, filename) {
     const buf = await workbook.xlsx.writeBuffer();
+    const name = String(filename || 'report').replace(/\.xlsx$/i, '');
+    // ASCII fallback + RFC5987 filename*; strip header-breaking chars.
+    const ascii = (name.replace(/[\r\n"\\]/g, '').replace(/[^\x20-\x7E]/g, '_') || 'report') + '.xlsx';
+    const star = encodeURIComponent(name + '.xlsx');
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+    res.setHeader('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${star}`);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(Buffer.from(buf));
 }

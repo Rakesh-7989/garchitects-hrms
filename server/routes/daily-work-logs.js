@@ -1,11 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const { query } = require('../config/database');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, isAdminOrHr } = require('../middleware/auth');
 const { runWithSchemaRepair, pgErrorResponse: basePgError } = require('../utils/schemaRepair');
 const { logAudit } = require('../utils/audit');
 const { dateOnly, istDateString } = require('../utils/date');
 const { myTreeIds } = require('./project-leads');
+const { buildReportWorkbook, sendWorkbook } = require('../utils/excel');
 
 const q = (sql, params) => runWithSchemaRepair(() => query(sql, params));
 
@@ -72,6 +73,78 @@ function applyDateFilters(sql, params, idx, { work_date, start_date, end_date, l
     if (limit) { sql += ` LIMIT $${idx++}`; params.push(Math.min(parseInt(limit, 10) || 0, 500)); }
     return sql;
 }
+
+// @route   GET /api/daily-work-logs/export
+// @desc    Branded Excel export of employees' daily work logs.
+// @access  Private (Admin or HR)  [org-wide; daily logs are NOT blockAdminSelfService]
+// NOTE: registered before any GET /:id; `/team` is separate. No row cap so no record is missed.
+// Filters (optional): start_date / end_date / work_date (YYYY-MM-DD), employeeId.
+router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
+    try {
+        let sql = `${LOG_SELECT}
+            LEFT JOIN departments dep ON dep.id = lg.department_id
+            WHERE 1=1`;
+        const params = [];
+        let idx = 1;
+        const { work_date, start_date, end_date, employeeId } = req.query;
+
+        if (employeeId !== undefined && employeeId !== '') {
+            const empId = parseInt(employeeId, 10);
+            if (!Number.isInteger(empId)) return res.status(400).json({ success: false, message: 'Invalid employeeId' });
+            sql += ` AND dw.employee_id = $${idx++}`; params.push(empId);
+        }
+        sql = applyDateFilters(sql, params, idx, { work_date, start_date, end_date });
+
+        const r = await q(sql, params);
+
+        const rows = (r.rows || []).map(l => ({
+            emp_code: l.employee_code,
+            name: ((l.employee_first || '') + ' ' + (l.employee_last || '')).trim(),
+            department: l.dep_name || null,
+            work_date: l.work_date ? dateOnly(l.work_date) : null,
+            title: l.title,
+            description: l.description,
+            project: l.project_name,
+            unit: l.unit_name,
+            assignment: l.assignment_title,
+            assigned_by: l.assigned_by_first ? ((l.assigned_by_first + ' ' + (l.assigned_by_last || '')).trim()) : null,
+            logged_at: l.logged_at,
+            updated_at: l.updated_at
+        }));
+
+        const columns = [
+            { header: 'Emp ID', key: 'emp_code', width: 12 },
+            { header: 'Employee Name', key: 'name', width: 22 },
+            { header: 'Department', key: 'department' },
+            { header: 'Work Date', key: 'work_date', type: 'date', width: 13 },
+            { header: 'Title', key: 'title', width: 30 },
+            { header: 'Description', key: 'description', width: 45 },
+            { header: 'Project', key: 'project', width: 22 },
+            { header: 'Unit', key: 'unit', width: 18 },
+            { header: 'Assignment', key: 'assignment', width: 26 },
+            { header: 'Assigned By', key: 'assigned_by', width: 20 },
+            { header: 'Logged At', key: 'logged_at', type: 'datetime', width: 17 },
+            { header: 'Updated At', key: 'updated_at', type: 'datetime', width: 17 }
+        ];
+
+        const wb = await buildReportWorkbook({
+            reportName: 'Daily Work Logs',
+            subtitleExtra: `All employees${start_date || end_date || work_date ? ' • filtered' : ''}`,
+            columns,
+            rows,
+            footerNote: req.user.name || 'Admin'
+        });
+
+        logAudit({ actorId: req.user.id, action: 'data.export', entityType: 'report', entityId: null, details: { report: 'daily_work_logs', records: rows.length, filters: { work_date, start_date, end_date, employeeId } }, ip: req.ip });
+
+        const fn = 'Daily_Work_Logs_' + istDateString() + '.xlsx';
+        await sendWorkbook(res, wb, fn);
+    } catch (error) {
+        console.error('Daily work logs export error:', error);
+        const e = pgErrorResponse(error);
+        res.status(e.status).json({ success: false, message: e.message });
+    }
+});
 
 // @route   GET /api/daily-work-logs
 // @desc    Get caller's OWN daily work logs

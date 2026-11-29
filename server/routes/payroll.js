@@ -8,10 +8,11 @@ const http = require('http');
 const PDFDocument = require('pdfkit');
 const { query } = require('../config/database');
 const { verifyToken, isAdmin, isAdminOrHr } = require('../middleware/auth');
-const { istDateString, dateOnly } = require('../utils/date');
+const { istDateString, dateOnly, istMonth, istYear } = require('../utils/date');
 const { sendPayslipEmail } = require('../services/email');
 const { logAudit } = require('../utils/audit');
 const { buildReportWorkbook, sendWorkbook } = require('../utils/excel');
+const { pgErrorResponse } = require('../utils/schemaRepair');
 const { getWorkWeekConfig } = require('../utils/workWeek');
 
 const PP_MONTHS = ['', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -1123,8 +1124,17 @@ router.post('/render-pdf', verifyToken, isAdminOrHr, pdfRateLimit, async (req, r
 // NOTE: registered before GET /:id so "export" is never captured as an id.
 router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
     try {
-        const month = parseInt(req.query.month) || new Date().getMonth() + 1;
-        const year = parseInt(req.query.year) || new Date().getFullYear();
+        // IST defaults (not server-local; Vercel=UTC) + validate 1-12 / sane year.
+        const monthRaw = req.query.month;
+        const yearRaw = req.query.year;
+        const month = (monthRaw === undefined || monthRaw === '') ? istMonth() : parseInt(monthRaw, 10);
+        const year = (yearRaw === undefined || yearRaw === '') ? istYear() : parseInt(yearRaw, 10);
+        if (!Number.isInteger(month) || month < 1 || month > 12) {
+            return res.status(400).json({ success: false, message: 'month must be an integer 1-12' });
+        }
+        if (!Number.isInteger(year) || year < 1900 || year > 2999) {
+            return res.status(400).json({ success: false, message: 'year must be a valid 4-digit year' });
+        }
 
         const result = await query(
             `SELECT p.*, e.first_name || ' ' || e.last_name AS employee_name,
@@ -1229,7 +1239,8 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
         await sendWorkbook(res, wb, `Salary_Register_${monthNames[month - 1]}_${year}.xlsx`);
     } catch (error) {
         console.error('Payroll export error:', error);
-        res.status(500).json({ success: false, message: 'Server error' });
+        const e = pgErrorResponse(error);
+        res.status(e.status).json({ success: false, message: e.message });
     }
 });
 

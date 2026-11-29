@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { query } = require('../config/database');
 const { verifyToken, isAdminOrHr } = require('../middleware/auth');
-const { runWithSchemaRepair } = require('../utils/schemaRepair');
+const { runWithSchemaRepair, pgErrorResponse } = require('../utils/schemaRepair');
 const { logAudit } = require('../utils/audit');
 const { sendToUser, sendToUsers } = require('../services/push');
 const { startOnboarding, startOffboarding, ensureTemplatesSeeded } = require('../services/onboarding');
@@ -510,7 +510,8 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
                 COUNT(t.id)::int AS total_tasks,
                 COUNT(t.id) FILTER (WHERE t.status = 'done')::int AS done_tasks,
                 COALESCE(string_agg(t.title, ', ' ORDER BY t.sequence, t.id)
-                    FILTER (WHERE t.status <> 'done'), 'All tasks completed') AS pending_tasks
+                    FILTER (WHERE t.status <> 'done'),
+                    CASE WHEN COUNT(t.id) = 0 THEN 'No tasks assigned' ELSE 'All tasks completed' END) AS pending_tasks
             FROM employee_processes p
             JOIN employees e ON e.id = p.employee_id
             LEFT JOIN departments d ON d.id = e.department_id
@@ -573,7 +574,8 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
     } catch (error) {
         const ctype = validType(req.query && req.query.type);
         console.error((ctype === 'offboarding' ? 'Offboarding' : 'Onboarding') + ' export error:', error);
-        res.status(500).json({ success: false, message: 'Server error' });
+        const e = pgErrorResponse(error);
+        res.status(e.status).json({ success: false, message: e.message });
     }
 });
 

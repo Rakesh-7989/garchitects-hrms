@@ -265,15 +265,29 @@ async function downloadWithAuth(endpoint, filename, successMsg) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = filename || 'download';
+        // Prefer the server's Content-Disposition filename (RFC5987 filename*),
+        // fall back to the caller-passed name, then a generic default.
+        const serverName = parseContentDispositionFilename(response.headers.get('Content-Disposition'));
+        const downloadName = serverName || filename || 'download';
+        a.download = downloadName;
         document.body.appendChild(a);
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        showToast(successMsg || ('Downloaded: ' + (filename || 'file')), 'success');
+        showToast(successMsg || ('Downloaded: ' + (downloadName || 'file')), 'success');
     } catch (error) {
         showToast('Network error while downloading', 'error');
     }
+}
+
+// Parse a filename from a Content-Disposition header (RFC5987 filename* + ASCII filename).
+function parseContentDispositionFilename(header) {
+    if (!header) return null;
+    const mStar = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/i.exec(header);
+    if (mStar) { try { return decodeURIComponent(mStar[1].trim()); } catch (e) { /* fall through */ } }
+    const m = /filename\s*=\s*"?([^";]+)"?/i.exec(header);
+    if (m && m[1]) return m[1].trim();
+    return null;
 }
 
 // Download a payslip PDF by payslip id

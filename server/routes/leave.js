@@ -9,6 +9,7 @@ const { buildReportWorkbook, sendWorkbook } = require('../utils/excel');
 const { logAudit } = require('../utils/audit');
 const { getWorkWeekConfig } = require('../utils/workWeek');
 const { resolveApproverRouting } = require('../utils/approvalRouting');
+const { pgErrorResponse } = require('../utils/schemaRepair');
 
 function isWeekend(dateStr, weekoffDay = 0) {
     const d = new Date(dateStr);
@@ -493,7 +494,8 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
             JOIN employees e ON la.employee_id = e.id
             LEFT JOIN departments d ON e.department_id = d.id
             LEFT JOIN employees ap ON la.approved_by = ap.id
-            WHERE to_char(la.start_date, 'YYYY') = $1`;
+            WHERE to_char(la.start_date, 'YYYY') = $1
+               OR to_char(la.end_date, 'YYYY') = $1`;
         const params = [String(year)];
         if (status) {
             sql += ` AND la.status = $2`;
@@ -553,7 +555,8 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
         await sendWorkbook(res, wb, `Leave_Register_${year}.xlsx`);
     } catch (error) {
         console.error('Leave export error:', error);
-        res.status(500).json({ success: false, message: 'Server error' });
+        const e = pgErrorResponse(error);
+        res.status(e.status).json({ success: false, message: e.message });
     }
 });
 

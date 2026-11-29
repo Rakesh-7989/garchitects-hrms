@@ -14,7 +14,7 @@ const { sendWelcomeEmail } = require('../services/email');
 const { buildReportWorkbook, sendWorkbook } = require('../utils/excel');
 const { buildEmployeeMonthCells, summariseMonthCells } = require('../utils/attendanceMatrix');
 const { getWorkWeekConfig } = require('../utils/workWeek');
-const { istMonth, istYear } = require('../utils/date');
+const { istMonth, istYear, istDateString } = require('../utils/date');
 
 const MAIN_ADMIN_ID = 1;
 
@@ -267,11 +267,15 @@ router.get('/birthdays', verifyToken, async (req, res) => {
 
 // @route   GET /api/employees/export
 // @desc    Branded Excel export of the full employee master (incl. statutory,
-//          bank and salary component columns - admin-only download).
-// @access  Private (Admin)
+//          bank and salary component columns - confidential).
+// @access  Private (Admin or HR)  [was mislabeled "Admin"; guard is isAdminOrHr.
+//          HR already reads employees + payroll-view; restrict to isAdmin if
+//          PAN/Aadhaar/bank + salary must be admin-only - product decision.]
 // NOTE: registered before GET /:id so "export" is never captured as an id.
 router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
     try {
+        // Include EVERY employee (incl. root admin id=MAIN_ADMIN_ID=1 + all
+        // statuses) so no record is missed. No WHERE filter on id.
         const result = await query(
             `SELECT e.*, d.name AS department_name, des.name AS designation_name,
                 rm.first_name || ' ' || rm.last_name AS reporting_manager_name
@@ -279,9 +283,7 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
             LEFT JOIN departments d ON d.id = e.department_id
             LEFT JOIN designations des ON des.id = e.designation_id
             LEFT JOIN employees rm ON rm.id = e.reporting_manager_id
-            WHERE e.id <> $1
-            ORDER BY e.employee_id`,
-            [MAIN_ADMIN_ID]
+            ORDER BY e.employee_id`
         );
 
         const M = (header, key, opts = {}) => ({ header, key, type: 'money', ...opts });
@@ -403,7 +405,7 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
 
         const wb = await buildReportWorkbook({
             reportName: 'Employee Master Report',
-            subtitleExtra: 'All statuses • Confidential - admin only',
+            subtitleExtra: 'All statuses • Confidential',
             columns,
             rows,
             footerNote: req.user.name || 'Admin'
@@ -418,12 +420,12 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
             ip: req.ip
         });
 
-        const d = new Date();
-        const fn = 'Employees_' + d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0') + '.xlsx';
+        const fn = 'Employees_' + istDateString() + '.xlsx'; // IST, not server-local
         await sendWorkbook(res, wb, fn);
     } catch (error) {
         console.error('Employee export error:', error);
-        res.status(500).json({ success: false, message: 'Server error' });
+        const e = pgErrorResponse(error);
+        res.status(e.status).json({ success: false, message: e.message });
     }
 });
 

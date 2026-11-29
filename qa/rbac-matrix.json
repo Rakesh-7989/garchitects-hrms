@@ -71,6 +71,7 @@
     { "module": "cron", "method": "GET", "path": "/api/cron/auto-attendance", "note": "no CRON_SECRET -> 401 (fail-closed)" },
     { "module": "cron", "method": "GET", "path": "/api/cron/health", "note": "no token -> 401 (JWT-gated, not CRON_SECRET-gated)" },
     { "module": "cron", "method": "GET", "path": "/api/cron/purge-photos", "note": "no CRON_SECRET -> 401 (fail-closed)" },
-    { "module": "cron", "method": "GET", "path": "/api/cron/expire-handovers", "note": "no CRON_SECRET -> 401 (fail-closed)" }
+    { "module": "cron", "method": "GET", "path": "/api/cron/expire-handovers", "note": "no CRON_SECRET -> 401 (fail-closed)" },
+    { "id": "daily-work-logs-export", "module": "daily-work-logs", "method": "GET", "path": "/api/daily-work-logs/export", "guard": "isAdminOrHr", "note": "Employee daily work logs -> Excel (admin/hr org-wide; no row cap; not blockAdminSelfService)", "expect": { "admin": "allow", "hr": "allow", "manager": 403, "team_lead": 403, "employee": 403 } }
   ]
 }

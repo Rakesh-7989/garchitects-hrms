@@ -1145,12 +1145,27 @@ router.get('/monthly', verifyToken, isManager, async (req, res) => {
 });
 
 // @route   GET /api/attendance/export
-// @desc    Branded Excel month summary per employee (present/late/half/absent/WFH/leave)
-// @access  Private (Admin)
+// @desc    Branded Excel month summary per employee (present/late/half/absent/WFH/leave/holiday)
+// @access  Private (Admin or HR)
+// NOTE: now reuses attendanceMatrix.buildEmployeeMonthCells + summariseMonthCells
+// so the Excel report matches GET /api/attendance/monthly exactly: recorded
+// `absent`/`holiday`/`weekoff`/`wfh` statuses are NOT counted as present,
+// declared `holidays` are excluded from absence + working days, weekoff is
+// ordered correctly, approved leave paid-vs-LOP uses monthlyLeaveQuota, and
+// `today` is office-timezone (IST), not server-local.
 router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
     try {
-        const month = parseInt(req.query.month) || istMonth();
-        const year = parseInt(req.query.year) || istYear();
+        // Validate month 1-12 + sane year -> 400 (was `||istMonth` + `monthNames[12]`->undefined + all-absent).
+        const monthRaw = req.query.month;
+        const yearRaw = req.query.year;
+        const month = (monthRaw === undefined || monthRaw === '') ? istMonth() : parseInt(monthRaw, 10);
+        const year = (yearRaw === undefined || yearRaw === '') ? istYear() : parseInt(yearRaw, 10);
+        if (!Number.isInteger(month) || month < 1 || month > 12) {
+            return res.status(400).json({ success: false, message: 'month must be an integer 1-12' });
+        }
+        if (!Number.isInteger(year) || year < 1900 || year > 2999) {
+            return res.status(400).json({ success: false, message: 'year must be a valid 4-digit year' });
+        }
         const lastDay = new Date(year, month, 0).getDate();
         const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
         const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
@@ -1164,9 +1179,9 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
             ORDER BY e.first_name`
         );
 
-        const [attRes, leaveRes, wfhRes] = await Promise.all([
+        const [attRes, leaveRes, holRes] = await Promise.all([
             query(
-                `SELECT employee_id, date, status FROM attendance
+                `SELECT employee_id, date, check_in, check_out, status, check_in_location, remarks FROM attendance
                 WHERE to_char(date, 'MM') = $1 AND to_char(date, 'YYYY') = $2`,
                 [String(month).padStart(2, '0'), String(year)]
             ),
@@ -1176,69 +1191,77 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
                 [monthStart, monthEnd]
             ),
             query(
-                `SELECT employee_id, start_date, end_date FROM wfh_requests
-                WHERE status = 'approved' AND end_date >= $1 AND start_date <= $2`,
+                `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM holidays
+                WHERE is_active = 1 AND date >= $1 AND date <= $2`,
                 [monthStart, monthEnd]
             )
         ]);
 
-        // Status per calendar day per employee (same rules as the monthly matrix).
-        const attByEmp = {};
+        // Status per calendar day per employee (SAME builder as the monthly matrix).
+        const attMap = {};
         attRes.rows.forEach(a => {
-            const key = a.employee_id;
             const day = new Date(a.date).getDate();
-            (attByEmp[key] = attByEmp[key] || {})[day] = a.status;
+            if (!attMap[a.employee_id]) attMap[a.employee_id] = {};
+            attMap[a.employee_id][day] = { check_in: a.check_in, check_out: a.check_out, status: a.status, check_in_location: a.check_in_location, remarks: a.remarks || '' };
         });
-        const inRange = (l, d) => {
-            const ds = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-            // l.start_date / l.end_date are DATE columns, i.e. JS Dates. Must go
-            // through dateOnly() - String(date).substring(0,10) gives 'Mon Jan 26'
-            // and every comparison below is then false, hiding the leave entirely.
-            const s = dateOnly(l.start_date), e = dateOnly(l.end_date);
-            return Boolean(s && e) && s <= ds && e >= ds;
-        };
-        const leavesByEmp = {};
-        leaveRes.rows.forEach(l => { (leavesByEmp[l.employee_id] = leavesByEmp[l.employee_id] || []).push(l); });
-        const wfhByEmp = {};
-        wfhRes.rows.forEach(w => { (wfhByEmp[w.employee_id] = wfhByEmp[w.employee_id] || []).push(w); });
 
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
+        // Declared holidays for the month.
+        const holidaySet = new Set((holRes.rows || []).map(r => r.d));
+
+        // Approved leave days per employee; paid ('onleave') first `monthlyLeaveQuota`, rest LOP. Matches payroll + monthly.
+        const leaveByEmp = {};
+        leaveRes.rows.forEach(l => {
+            const s = dateOnly(l.start_date), e = dateOnly(l.end_date);
+            if (!s || !e) return;
+            let c = new Date(s + 'T00:00:00Z');
+            const cEnd = new Date(e + 'T00:00:00Z');
+            while (c <= cEnd) {
+                const ds = `${c.getUTCFullYear()}-${String(c.getUTCMonth() + 1).padStart(2, '0')}-${String(c.getUTCDate()).padStart(2, '0')}`;
+                (leaveByEmp[l.employee_id] = leaveByEmp[l.employee_id] || new Set()).add(ds);
+                c.setUTCDate(c.getUTCDate() + 1);
+            }
+        });
+        const leaveClassByEmp = {};
+        Object.keys(leaveByEmp).forEach(empId => {
+            const days = Array.from(leaveByEmp[empId]).sort();
+            const cls = {}; let leaveCount = 0;
+            days.forEach(ds => { cls[ds] = leaveCount < wcfg.monthlyLeaveQuota ? 'paid' : 'lop'; if (cls[ds] === 'paid') leaveCount++; });
+            leaveClassByEmp[empId] = cls;
+        });
+
+        // `today` in OFFICE timezone (IST), local midnight - not server-local.
+        const today = new Date(istDateString() + 'T00:00:00');
 
         const rows = employeesRes.rows.map(emp => {
-            const tally = { present: 0, late: 0, half_day: 0, absent: 0, weekoff: 0, holidayish_weekoff_sat_worked: 0, leave: 0, wfh: 0 };
-            let counted = 0;
-            for (let d = 1; d <= lastDay; d++) {
-                const date = new Date(year, month - 1, d);
-                if (date > today) continue;
-                counted++;
-                const dow = date.getDay();
-                const st = (attByEmp[emp.id] || {})[d];
-                if (st === 'present') { tally.present++; continue; }
-                if (st === 'late') { tally.late++; continue; }
-                if (st === 'half-day') { tally.half_day++; continue; }
-                if (dow === wcfg.weekoffDay) { tally.weekoff++; continue; }
-                if ((leavesByEmp[emp.id] || []).some(l => inRange(l, d))) { tally.leave++; continue; }
-                if ((wfhByEmp[emp.id] || []).some(w => inRange(w, d))) { tally.wfh++; continue; }
-                if (!st) { tally.absent++; continue; }
-                // Any other recorded status on a working day counts as present-like.
-                tally.present++;
-            }
-            const workDays = Math.max(1, counted - tally.weekoff);
-            const paidLike = tally.present + tally.late + tally.wfh + tally.leave + Math.round(tally.half_day * 0.5);
+            const cells = buildEmployeeMonthCells({
+                year, month, days: lastDay,
+                attMap: attMap[emp.id] || {},
+                leaveClass: leaveClassByEmp[emp.id] || {},
+                holidaySet, wcfg, today
+            });
+            const s = summariseMonthCells(cells);
+            let paidLeave = 0, lopLeave = 0;
+            Object.keys(cells).forEach(k => {
+                const c = cells[k];
+                if (c.status === 'onleave') paidLeave++;
+                else if (c.status === 'absent' && c.leave === true) lopLeave++;
+            });
+            const workingDays = Math.max(1, s.present + s.late + s.halfDay + s.wfh + s.leave + s.absent);
+            const paidLike = s.present + s.late + s.wfh + paidLeave + Math.round(s.halfDay * 0.5);
             return {
                 emp_code: emp.employee_id,
                 name: emp.first_name + ' ' + emp.last_name,
                 department: emp.department_name,
-                working_days: workDays,
-                present_days: tally.present,
-                late_days: tally.late,
-                half_days: tally.half_day,
-                absent_days: tally.absent,
-                wfh_days: tally.wfh,
-                leave_days: tally.leave,
-                week_offs: tally.weekoff,
-                attendance_percent: Math.round((paidLike / workDays) * 1000) / 10
+                working_days: workingDays,
+                present_days: s.present,
+                late_days: s.late,
+                half_days: s.halfDay,
+                wfh_days: s.wfh,
+                leave_days: paidLeave,
+                absent_days: s.absent + lopLeave,           // Absent (LOP)
+                week_offs: s.weekoff,
+                holiday_days: s.holiday,
+                attendance_percent: Math.round((paidLike / workingDays) * 1000) / 10
             };
         });
 
@@ -1254,6 +1277,7 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
             { header: 'Leave Days', key: 'leave_days', type: 'number' },
             { header: 'Absent (LOP)', key: 'absent_days', type: 'number' },
             { header: 'Week Offs', key: 'week_offs', type: 'number' },
+            { header: 'Holidays', key: 'holiday_days', type: 'number' },
             { header: 'Attendance %', key: 'attendance_percent', type: 'percent', width: 13 }
         ];
         columns.filter(c => c.type === 'number').forEach(c => { c.total = true; });
@@ -1279,7 +1303,8 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
         await sendWorkbook(res, wb, `Attendance_${monthNames[month - 1]}_${year}.xlsx`);
     } catch (error) {
         console.error('Attendance export error:', error);
-        res.status(500).json({ success: false, message: 'Server error' });
+        const e = pgErrorResponse(error);
+        res.status(e.status).json({ success: false, message: e.message });
     }
 });
 
