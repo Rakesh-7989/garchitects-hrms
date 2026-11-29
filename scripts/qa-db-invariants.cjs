@@ -221,7 +221,11 @@ async function main() {
     const approve = async (leaveId, status) => api('PUT', `/api/leave/approve/${leaveId}`, adminT, { status, remarks: 'QA invariants' });
 
     const used = new Set();
-    const novYm = `${curYear}-11`;
+    // Pre-existing flake fix: applying leave on a PAST day is rejected
+    // (`start_date < today`). November `curYear-11` is in the past on Nov-29+;
+    // use the NEXT month so `viableDay` finds a viable (non-past) weekday.
+    const _nm = new Date(); _nm.setDate(1); _nm.setMonth(_nm.getMonth() + 1);
+    const novYm = `${_nm.getFullYear()}-${String(_nm.getMonth() + 1).padStart(2, '0')}`;
     const l1 = await viableDay(typeA.id, novYm, used);
     used.add(l1 && l1.date);
     check('L1: apply 1-day leave in a new month (201)', !!l1, l1);

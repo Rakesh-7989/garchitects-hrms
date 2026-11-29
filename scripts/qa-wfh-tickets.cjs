@@ -71,7 +71,12 @@ async function main() {
     // This lives before any WFH/ticket call below.
     await pool.query('UPDATE employees SET reporting_manager_id = $1 WHERE id = $2', [hrId, empId]);
 
-    const today = new Date().toISOString().slice(0, 10);
+    // Pre-existing flake fix: `today` (UTC ISO) can be a weekoff day (e.g. Sunday,
+    // weekoff_day=0) and `POST /api/wfh/apply` rejects a weekoff start. Pick the
+    // next non-weekoff working day (tomorrow onward), not "today".
+    const _d = new Date(); _d.setDate(_d.getDate() + 1);
+    while (_d.getDay() === 0) _d.setDate(_d.getDate() + 1);   // skip Sunday weekoff
+    const today = _d.toISOString().slice(0, 10);
 
     // ---- 2. Logins ----------------------------------------------------------
     const empLogin = await api('POST', '/api/auth/login', null, {

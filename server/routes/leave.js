@@ -329,8 +329,9 @@ router.put('/approve/:id', verifyToken, isAdminOrHr, async (req, res) => {
         }
         
         const result = await query(
-            `UPDATE leave_applications 
-            SET status = $1, approved_by = $2, approval_remarks = $3, updated_at = NOW() 
+            `UPDATE leave_applications
+            SET status = $1, approved_by = $2, approval_remarks = $3, updated_at = NOW(),
+                approved_at = ${status === 'approved' ? 'NOW()' : 'NULL'}
             WHERE id = $4 AND status = 'pending' RETURNING *`,
             [status, req.user.id, remarks, req.params.id]
         );
@@ -488,7 +489,8 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
         let sql = `SELECT la.*, lt.name AS leave_type_name,
                 e.first_name || ' ' || e.last_name AS employee_name, e.employee_id AS emp_code,
                 d.name AS department_name,
-                ap.first_name || ' ' || ap.last_name AS approved_by_name
+                ap.first_name || ' ' || ap.last_name AS approved_by_name,
+                GREATEST(0, LEAST(la.end_date, make_date($1::int, 12, 31)) - GREATEST(la.start_date, make_date($1::int, 1, 1)) + 1) AS days_in_year
             FROM leave_applications la
             LEFT JOIN leave_types lt ON la.leave_type_id = lt.id
             JOIN employees e ON la.employee_id = e.id
@@ -512,12 +514,14 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
             type: l.leave_type_name || 'Leave',
             start_date: l.start_date,
             end_date: l.end_date,
-            total_days: Number(l.total_days) || 0,
+            total_days: Number(l.total_days) || 0,          // full application (business days), as applied
+            days_in_year: Number(l.days_in_year) || 0,      // calendar days of this app overlapping `year`
             reason: l.reason,
             status: l.status,
             approved_by: l.approved_by_name,
             approval_remarks: l.approval_remarks,
-            applied_on: l.created_at
+            applied_on: l.created_at,
+            approved_on: l.approved_at                       // when approved (null if pending/rejected)
         }));
 
         const columns = [
@@ -528,11 +532,13 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
             { header: 'From', key: 'start_date', type: 'date', width: 13 },
             { header: 'To', key: 'end_date', type: 'date', width: 13 },
             { header: 'Days', key: 'total_days', type: 'number', width: 9 },
+            { header: 'Days in Year', key: 'days_in_year', type: 'number', width: 12 },
             { header: 'Reason', key: 'reason', width: 32 },
             { header: 'Status', key: 'status', type: 'status' },
             { header: 'Approved By', key: 'approved_by', width: 18 },
             { header: 'Remarks', key: 'approval_remarks', width: 28 },
-            { header: 'Applied On', key: 'applied_on', type: 'datetime', width: 17 }
+            { header: 'Applied On', key: 'applied_on', type: 'datetime', width: 17 },
+            { header: 'Approved On', key: 'approved_on', type: 'datetime', width: 17 }
         ];
 
         const wb = await buildReportWorkbook({

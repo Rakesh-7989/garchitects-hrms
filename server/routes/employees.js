@@ -268,11 +268,9 @@ router.get('/birthdays', verifyToken, async (req, res) => {
 // @route   GET /api/employees/export
 // @desc    Branded Excel export of the full employee master (incl. statutory,
 //          bank and salary component columns - confidential).
-// @access  Private (Admin or HR)  [was mislabeled "Admin"; guard is isAdminOrHr.
-//          HR already reads employees + payroll-view; restrict to isAdmin if
-//          PAN/Aadhaar/bank + salary must be admin-only - product decision.]
+// @access  Private (Admin)  [admin-only; sheet contains PAN/Aadhaar/bank + salary]
 // NOTE: registered before GET /:id so "export" is never captured as an id.
-router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
+router.get('/export', verifyToken, isAdmin, async (req, res) => {
     try {
         // Include EVERY employee (incl. root admin id=MAIN_ADMIN_ID=1 + all
         // statuses) so no record is missed. No WHERE filter on id.
@@ -405,7 +403,7 @@ router.get('/export', verifyToken, isAdminOrHr, async (req, res) => {
 
         const wb = await buildReportWorkbook({
             reportName: 'Employee Master Report',
-            subtitleExtra: 'All statuses • Confidential',
+            subtitleExtra: 'All statuses • Confidential - admin only',
             columns,
             rows,
             footerNote: req.user.name || 'Admin'

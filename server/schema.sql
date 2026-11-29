@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS leave_applications (
     status VARCHAR(20) DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
     approved_by INT REFERENCES employees(id) ON DELETE SET NULL,
     approval_remarks TEXT,
+    approved_at TIMESTAMP,
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );
