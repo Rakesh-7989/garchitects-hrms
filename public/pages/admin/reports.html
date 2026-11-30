@@ -92,7 +92,8 @@
                 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;">
                     <label style="font-size:.8rem;color:var(--text-secondary);">Per-employee monthly review:</label>
                     <select id="empReview" class="form-control" style="width:auto;min-width:220px;padding:6px;font-size:0.85rem;"></select>
-                    <span style="font-size:.78rem;color:var(--text-secondary);">month/year from Attendance Overview (<span id="empReviewMonth"></span>)</span>
+                    <select id="empReviewMonth" class="form-control" style="width:auto;padding:6px;font-size:0.85rem;" title="Month"></select>
+                    <select id="empReviewYear" class="form-control" style="width:auto;padding:6px;font-size:0.85rem;" title="Year"></select>
                     <button class="btn btn-success btn-sm" onclick="exportEmployeeMonthlyReview()"><i class="fas fa-file-excel"></i> Per-employee Review (Excel)</button>
                 </div>
                 <p style="font-size:.78rem;color:var(--text-secondary);margin-top:10px;">The attendance and salary exports use the month &amp; year picked in the Attendance Overview card; Leave Register uses the picked year; Employee Master, Onboarding Tracker and Daily Work Logs export every record. Every export is logged for compliance.</p>
@@ -290,17 +291,21 @@
             } catch (e) { sel.innerHTML = '<option value="">(failed to load)</option>'; }
             syncEmpReviewMonth();
         }
+        const EMP_MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+        // Dedicated month + year picker for the per-employee review (not shared Attendance Overview).
         function syncEmpReviewMonth() {
-            const el = document.getElementById('empReviewMonth'); if (!el) return;
-            const m = document.getElementById('attMonth'); const y = document.getElementById('attYear');
-            const mn = ['January','February','March','April','May','June','July','August','September','October','November','December'];
-            el.textContent = (m && mn[(parseInt(m.value,10)||1)-1] || '') + ' ' + (y ? y.value : '');
+            const mSel = document.getElementById('empReviewMonth'); const ySel = document.getElementById('empReviewYear');
+            if (!mSel || !ySel) return;
+            const now = new Date(); const curM = now.getMonth() + 1; const curY = now.getFullYear();
+            if (!mSel.options.length) { mSel.innerHTML = EMP_MONTHS.map((mn, i) => `<option value="${i + 1}"${i + 1 === curM ? ' selected' : ''}>${mn}</option>`).join(''); }
+            if (!ySel.options.length) { const ys = []; for (let y = curY - 3; y <= curY + 1; y++) ys.push(y); ySel.innerHTML = ys.map(y => `<option value="${y}"${y === curY ? ' selected' : ''}>${y}</option>`).join(''); }
         }
         function exportEmployeeMonthlyReview() {
             const id = document.getElementById('empReview').value;
             if (!id) { showToast('Pick an employee first', 'error'); return; }
-            const m = document.getElementById('attMonth').value || (new Date().getMonth() + 1);
-            const y = document.getElementById('attYear').value || new Date().getFullYear();
+            syncEmpReviewMonth();
+            const m = document.getElementById('empReviewMonth').value || (new Date().getMonth() + 1);
+            const y = document.getElementById('empReviewYear').value || new Date().getFullYear();
             showToast('Generating per-employee review Excel...', 'info');
             downloadWithAuth('/employees/' + id + '/monthly-review?month=' + m + '&year=' + y, 'Monthly_Review_' + id + '_' + m + '_' + y + '.xlsx');
         }
