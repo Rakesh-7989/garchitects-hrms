@@ -140,8 +140,8 @@ router.get('/employee-monthly', verifyToken, isAdminOrHr, async (req, res) => {
                           to_char(wa.assigned_at, 'YYYY-MM') AS assigned_ym,
                           to_char(wa.completed_at, 'YYYY-MM') AS completed_ym
                      FROM work_assignments wa
-                    WHERE (wa.assigned_at >= $1::date AND wa.assigned_at <= $2::date)
-                       OR (wa.completed_at >= $1::date AND wa.completed_at <= $2::date)`, [from, to]),
+                    WHERE (wa.assigned_at >= $1::date AND wa.assigned_at < ($2::date + INTERVAL '1 day'))
+                       OR (wa.completed_at >= $1::date AND wa.completed_at < ($2::date + INTERVAL '1 day'))`, [from, to]),
             query(`SELECT la.employee_id, to_char(la.start_date, 'YYYY-MM') AS ym, la.total_days
                      FROM leave_applications la
                     WHERE la.status = 'approved' AND la.end_date >= $1::date AND la.start_date <= $2::date`, [from, to])
