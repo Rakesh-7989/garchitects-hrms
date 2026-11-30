@@ -1,4 +1,4 @@
-﻿const CACHE_NAME = 'garchitects-hrms-v21';
+﻿const CACHE_NAME = 'garchitects-hrms-v22';
 const SHELL_URLS = [
   '/',
   '/login',
@@ -86,3 +86,4 @@ self.addEventListener('notificationclick', (event) => {
     if (clients.openWindow) return clients.openWindow(url);
   }));
 });
+

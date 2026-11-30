@@ -12,6 +12,7 @@ const { dateOnly } = require('../utils/date');
 const { startOnboarding } = require('../services/onboarding');
 const { sendWelcomeEmail } = require('../services/email');
 const { buildReportWorkbook, sendWorkbook } = require('../utils/excel');
+const { buildEmployeeMonthReviewWorkbook } = require('../utils/excelEmployeeReview');
 const { buildEmployeeMonthCells, summariseMonthCells } = require('../utils/attendanceMatrix');
 const { getWorkWeekConfig } = require('../utils/workWeek');
 const { istMonth, istYear, istDateString } = require('../utils/date');
@@ -430,6 +431,106 @@ router.get('/export', verifyToken, isAdmin, async (req, res) => {
 // @route   GET /api/employees/:id
 // @desc    Get single employee
 // @access  Private (Admin/HR full access; others self or reporting-chain members only, PII stripped)
+// @route   GET /api/employees/:id/monthly-review
+// @desc    ONE employee + ONE month -> a complete multi-sheet Excel "review pack"
+//          (profile + attendance daily grid + check-ins/out + breaks + auto-checkout +
+//          location + remarks + leave paid/LOP + WFH + public holidays + daily work logs +
+//          assignments + projects + summary). NOT the aggregate tables.
+// @access  Admin/HR; manager/team_lead own tree; employee self.
+// NOTE: registered before GET /:id. Reuses buildEmployeeMonthCells + summariseMonthCells.
+router.get('/:id/monthly-review', verifyToken, async (req, res) => {
+    try {
+        const targetId = parseInt(req.params.id, 10);
+        if (!Number.isInteger(targetId)) return res.status(400).json({ success: false, message: 'Invalid employee id' });
+
+        // ---- access scope (mirrors GET /:id/activity) ----
+        const role = req.user.role;
+        if (role !== 'admin' && role !== 'hr') {
+            if (role === 'employee') { if (targetId !== req.user.id) return res.status(403).json({ success: false, message: 'Access denied.' }); }
+            else { const tree = await myTreeIds(req.user.id); if (targetId !== req.user.id && !tree.has(targetId)) return res.status(403).json({ success: false, message: 'You can only view activity for your own team.' }); }
+        }
+
+        // ---- month / year ----
+        const monthRaw = req.query.month, yearRaw = req.query.year;
+        const month = (monthRaw === undefined || monthRaw === '') ? istMonth() : parseInt(monthRaw, 10);
+        const year = (yearRaw === undefined || yearRaw === '') ? istYear() : parseInt(yearRaw, 10);
+        if (!Number.isInteger(month) || month < 1 || month > 12) return res.status(400).json({ success: false, message: 'month must be an integer 1-12' });
+        if (!Number.isInteger(year) || year < 1900 || year > 2999) return res.status(400).json({ success: false, message: 'year must be a valid 4-digit year' });
+        const lastDay = new Date(year, month, 0).getDate();
+        const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
+        const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+        const endExclusive = `${year}-${String(month).padStart(2, '0')}-${String(lastDay).padStart(2, '0')} 23:59:59`;
+        const q = (sql, params) => runWithSchemaRepair(() => query(sql, params));
+
+        // ---- employee ----
+        const empRes = await q(`SELECT e.*, d.name AS department_name, des.name AS designation_name,
+                rm.first_name || ' ' || rm.last_name AS reporting_manager_name, rm.employee_id AS reporting_manager_employee_id,
+                srm.first_name || ' ' || srm.last_name AS secondary_reporting_manager_name
+            FROM employees e
+            LEFT JOIN departments d ON d.id = e.department_id LEFT JOIN designations des ON des.id = e.designation_id
+            LEFT JOIN employees rm ON rm.id = e.reporting_manager_id LEFT JOIN employees srm ON srm.id = e.secondary_reporting_manager_id
+            WHERE e.id = $1`, [targetId]);
+        if (empRes.rows.length === 0) return res.status(404).json({ success: false, message: 'Employee not found' });
+        const employee = empRes.rows[0]; if (employee.joining_date) employee.joining_date = dateOnly(employee.joining_date); delete employee.password_hash;
+
+        const wcfg = await getWorkWeekConfig().catch(() => ({ weekoffDay: 0, monthlyLeaveQuota: 1 }));
+
+        const [attRes, leaveRes, holRes, wfhRes, logsRes, asgRes, projRes] = await Promise.all([
+            q(`SELECT date, check_in, check_out, status, remarks, check_in_location, check_out_location, auto_checkout, checkout_miss_reason,
+                      photo_token, photo_token_checkout, break_start, break_end, break_log
+                 FROM attendance WHERE employee_id = $1 AND date >= $2::date AND date <= $3::date ORDER BY date`, [targetId, monthStart, monthEnd]),
+            q(`SELECT la.*, lt.name AS leave_type_name, ap.first_name || ' ' || ap.last_name AS approved_by_name
+                 FROM leave_applications la LEFT JOIN leave_types lt ON lt.id = la.leave_type_id LEFT JOIN employees ap ON ap.id = la.approved_by
+                WHERE la.employee_id = $1 AND la.end_date >= $2::date AND la.start_date <= $3::date ORDER BY la.start_date DESC`, [targetId, monthStart, monthEnd]),
+            q(`SELECT name, date, description FROM holidays WHERE is_active = 1 AND date >= $1::date AND date <= $2::date ORDER BY date`, [monthStart, monthEnd]),
+            q(`SELECT w.*, ap.first_name || ' ' || ap.last_name AS approved_by_name FROM wfh_requests w LEFT JOIN employees ap ON ap.id = w.approved_by
+                WHERE w.employee_id = $1 AND w.end_date >= $2::date AND w.start_date <= $3::date ORDER BY w.start_date DESC`, [targetId, monthStart, monthEnd]),
+            q(`SELECT dw.*, p.name AS project_name, u.name AS unit_name, wa.title AS assignment_title FROM daily_work_logs dw
+                LEFT JOIN projects p ON p.id = dw.project_id LEFT JOIN project_units u ON u.id = dw.unit_id LEFT JOIN work_assignments wa ON wa.id = dw.assignment_id
+               WHERE dw.employee_id = $1 AND dw.work_date >= $2::date AND dw.work_date <= $3::date ORDER BY dw.work_date DESC, dw.id DESC`, [targetId, monthStart, monthEnd]),
+            q(`SELECT wa.*, p.name AS project_name, u.name AS unit_name, ab.first_name || ' ' || ab.last_name AS assigned_by_name FROM work_assignments wa
+                LEFT JOIN projects p ON p.id = wa.project_id LEFT JOIN project_units u ON u.id = wa.unit_id LEFT JOIN employees ab ON ab.id = wa.assigned_by
+               WHERE wa.assigned_to = $1 AND (wa.assigned_at IS NULL OR wa.assigned_at < $4::timestamp)
+                 AND (wa.assigned_at >= $2::date OR wa.completed_at >= $2::date::timestamp OR wa.completed_at IS NULL OR wa.start_date IS NULL OR wa.start_date <= $3::date)
+               ORDER BY wa.due_date ASC NULLS LAST, wa.assigned_at DESC`, [targetId, monthStart, monthEnd, endExclusive]),
+            q(`SELECT p.name, p.status, p.customer, pe.unit_id, u.name AS unit_name, pe.assigned_at FROM project_employees pe JOIN projects p ON p.id = pe.project_id LEFT JOIN project_units u ON u.id = pe.unit_id WHERE pe.employee_id = $1 ORDER BY p.name`, [targetId])
+        ]);
+
+        // approved-leave paid/LOP classification (same as monthly matrix + payroll)
+        const leaveDays = (leaveRes.rows || []).filter(l => l.status === 'approved').flatMap(l => { const s = dateOnly(l.start_date), e = dateOnly(l.end_date); if (!s || !e) return []; const out = []; const c = new Date(s + 'T00:00:00Z'); const cEnd = new Date(e + 'T00:00:00Z'); while (c <= cEnd) { out.push(`${c.getUTCFullYear()}-${String(c.getUTCMonth() + 1).padStart(2, '0')}-${String(c.getUTCDate()).padStart(2, '0')}`); c.setUTCDate(c.getUTCDate() + 1); } return out; }).sort();
+        const leaveClass = {}; let lc = 0; leaveDays.forEach(ds => { leaveClass[ds] = lc < (wcfg.monthlyLeaveQuota || 0) ? 'paid' : 'lop'; if (leaveClass[ds] === 'paid') lc++; });
+        const holidaySet = new Set((holRes.rows || []).map(r => dateOnly(r.date)).filter(Boolean));
+        const today = new Date(istDateString() + 'T00:00:00');
+
+        const attendance = attRes.rows.map(a => { const rec = Object.assign({}, a); if (rec.date != null) rec.date = dateOnly(rec.date); rec.auto_checkout = !!rec.auto_checkout; return rec; });
+        const attMap = {}; attRes.rows.forEach(a => { attMap[new Date(a.date).getDate()] = { status: a.status, check_in: a.check_in, check_out: a.check_out, check_in_location: a.check_in_location || null, remarks: a.remarks || '', auto_checkout: !!a.auto_checkout, photo_token: a.photo_token || null, photo_token_checkout: a.photo_token_checkout || null }; });
+        const cells = buildEmployeeMonthCells({ year, month, days: lastDay, attMap, leaveClass, holidaySet, wcfg, today });
+        const summary = summariseMonthCells(cells);
+
+        const assignments = asgRes.rows.map(a => { const rec = Object.assign({}, a); ['start_date', 'due_date'].forEach(k => { if (rec[k] != null) rec[k] = dateOnly(rec[k]); }); ['started_at', 'completed_at', 'assigned_at', 'cancelled_at'].forEach(k => { if (rec[k] != null) rec[k] = dateOnly(rec[k]); }); return rec; });
+        const OPEN = ['assigned', 'in_progress', 'blocked', 'pending']; const assignmentCounts = { open: 0, completed: 0, blocked: 0, cancelled: 0, total: assignments.length };
+        assignments.forEach(a => { if (a.status === 'completed') assignmentCounts.completed++; else if (a.status === 'blocked') { assignmentCounts.blocked++; assignmentCounts.open++; } else if (a.status === 'cancelled') assignmentCounts.cancelled++; else if (OPEN.includes(a.status)) assignmentCounts.open++; });
+
+        const wb = await buildEmployeeMonthReviewWorkbook({
+            company: 'G Architects', employee,
+            period: { year, month, days: lastDay, monthStart, monthEnd },
+            summary, cells, attendance, attMap,
+            workLogs: logsRes.rows.map(l => { const r = Object.assign({}, l); if (r.work_date != null) r.work_date = dateOnly(r.work_date); return r; }),
+            assignments, assignmentCounts,
+            leave: leaveRes.rows.map(l => { const r = Object.assign({}, l); ['start_date', 'end_date', 'approved_at', 'created_at', 'updated_at'].forEach(k => { if (r[k] != null) r[k] = dateOnly(r[k]); }); return r; }),
+            wfh: wfhRes.rows.map(w => { const r = Object.assign({}, w); ['start_date', 'end_date', 'created_at', 'updated_at'].forEach(k => { if (r[k] != null) r[k] = dateOnly(r[k]); }); return r; }),
+            holidays: holRes.rows, projects: projRes.rows,
+            footerNote: req.user.name || 'Admin'
+        });
+
+        logAudit({ actorId: req.user.id, action: 'data.export', entityType: 'report', entityId: String(targetId), details: { report: 'employee_monthly_review', employee_id: targetId, month, year }, ip: req.ip });
+        const fn = `Monthly_Review_${employee.employee_id || targetId}_${MONTHS_MR[month - 1]}_${year}.xlsx`.replace(/[^\w.\-]+/g, '_');
+        await sendWorkbook(res, wb, fn);
+    } catch (error) { console.error('Employee monthly review error:', error); const e = pgErrorResponse(error); res.status(e.status).json({ success: false, message: e.message }); }
+});
+
+const MONTHS_MR = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
 // @route   GET /api/employees/:id/activity
 // @desc    ONE employee's full picture in a single response: attendance for a
 //          month (day cells + summary) plus the recent attendance records with

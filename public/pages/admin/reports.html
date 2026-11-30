@@ -89,6 +89,12 @@
                     <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/onboarding/export', 'Onboarding_Tracker_' + getTodayIST() + '.xlsx')"><i class="fas fa-user-plus"></i> Onboarding Tracker</button>
                     <button class="btn btn-success btn-sm" onclick="downloadWithAuth('/daily-work-logs/export', 'Daily_Work_Logs_' + getTodayIST() + '.xlsx')"><i class="fas fa-clipboard-list"></i> Daily Work Logs</button>
                 </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px;">
+                    <label style="font-size:.8rem;color:var(--text-secondary);">Per-employee monthly review:</label>
+                    <select id="empReview" class="form-control" style="width:auto;min-width:220px;padding:6px;font-size:0.85rem;"></select>
+                    <span style="font-size:.78rem;color:var(--text-secondary);">month/year from Attendance Overview (<span id="empReviewMonth"></span>)</span>
+                    <button class="btn btn-success btn-sm" onclick="exportEmployeeMonthlyReview()"><i class="fas fa-file-excel"></i> Per-employee Review (Excel)</button>
+                </div>
                 <p style="font-size:.78rem;color:var(--text-secondary);margin-top:10px;">The attendance and salary exports use the month &amp; year picked in the Attendance Overview card; Leave Register uses the picked year; Employee Master, Onboarding Tracker and Daily Work Logs export every record. Every export is logged for compliance.</p>
             </div>
 
@@ -120,8 +126,8 @@
                     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
                         <h3 style="font-weight:600;"><i class="fas fa-chart-bar" style="color:var(--secondary);"></i> Attendance Overview <span style="font-size:.78rem;color:var(--text-secondary);font-weight:400;">(last N months — one bar set per month)</span></h3>
                         <div style="display:flex;gap:8px;align-items:center;">
-                            <select id="attMonth" class="form-control" style="width:auto;padding:6px 10px;font-size:0.8rem;" onchange="loadAttendanceReport()"></select>
-                            <input type="number" id="attYear" class="form-control" style="width:80px;padding:6px 10px;font-size:0.8rem;" onchange="loadAttendanceReport()">
+                            <select id="attMonth" class="form-control" style="width:auto;padding:6px 10px;font-size:0.8rem;" onchange="loadAttendanceReport(); syncEmpReviewMonth();"></select>
+                            <input type="number" id="attYear" class="form-control" style="width:80px;padding:6px 10px;font-size:0.8rem;" onchange="loadAttendanceReport(); syncEmpReviewMonth();">
                         </div>
                     </div>
                     <div style="position:relative;max-height:300px;">
@@ -223,13 +229,13 @@
             months.forEach((m, i) => {
                 attMonth.innerHTML += `<option value="${i+1}"${i+1===new Date().getMonth()+1?' selected':''}>${m}</option>`;
             });
-            document.getElementById('attYear').value = currentYear;
+            document.getElementById('attYear').value = currentYear; syncEmpReviewMonth();
             // One loader must never take the others down with it.
             const safe = (fn) => { try { fn(); } catch (e) { console.warn('[reports] loader failed:', e && e.message); } };
             safe(loadDeptReport);
             safe(loadAttendanceReport);
             safe(loadWorkAssignmentsReport);
-            safe(loadEmployeeMonthlyReport);
+            safe(loadEmployeeMonthlyReport); safe(loadEmployeeReviewPicker);
         });
 
         // Re-render charts with theme-appropriate colors when dark mode toggles.
@@ -273,6 +279,30 @@
             const year = document.getElementById('attYear').value || new Date().getFullYear();
             showToast('Generating Excel...', 'info');
             downloadWithAuth('/attendance/export?month=' + month + '&year=' + year, 'Attendance_' + REPORT_MONTHS[month - 1] + '_' + year + '.xlsx');
+        }
+
+        async function loadEmployeeReviewPicker() {
+            const sel = document.getElementById('empReview'); if (!sel) return;
+            try {
+                const d = await apiCall('/employees?limit=200&page=1');
+                const list = (d && (d.employees || d.rows || d.results)) || (Array.isArray(d) ? d : []);
+                sel.innerHTML = list.map(e => `<option value="${e.id}">${(e.employee_id ? e.employee_id + ' — ' : '') + (e.first_name || '') + ' ' + (e.last_name || '')}</option>`).join('') || '<option value="">(no employees)</option>';
+            } catch (e) { sel.innerHTML = '<option value="">(failed to load)</option>'; }
+            syncEmpReviewMonth();
+        }
+        function syncEmpReviewMonth() {
+            const el = document.getElementById('empReviewMonth'); if (!el) return;
+            const m = document.getElementById('attMonth'); const y = document.getElementById('attYear');
+            const mn = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+            el.textContent = (m && mn[(parseInt(m.value,10)||1)-1] || '') + ' ' + (y ? y.value : '');
+        }
+        function exportEmployeeMonthlyReview() {
+            const id = document.getElementById('empReview').value;
+            if (!id) { showToast('Pick an employee first', 'error'); return; }
+            const m = document.getElementById('attMonth').value || (new Date().getMonth() + 1);
+            const y = document.getElementById('attYear').value || new Date().getFullYear();
+            showToast('Generating per-employee review Excel...', 'info');
+            downloadWithAuth('/employees/' + id + '/monthly-review?month=' + m + '&year=' + y, 'Monthly_Review_' + id + '_' + m + '_' + y + '.xlsx');
         }
 
         function exportReportSalary() {
